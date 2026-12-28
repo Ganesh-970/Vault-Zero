@@ -1,7 +1,10 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Minimalist VaultZero desktop permissions",
+  "description": "VaultZero desktop permissions with verified live HTTPS origin",
   "windows": ["main"],
+  "remote": {
+    "urls": ["https://ganesh-970.github.io/*"]
+  },
   "permissions": ["core:default"]
 }
