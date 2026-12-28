@@ -26,3 +26,7 @@ Thumbs.db
 
 # Release archives (attached to GitHub Releases, not committed)
 *.zip
+
+# Cloudflare Wrangler local cache
+.wrangler/
+**/.wrangler/
