@@ -1,7 +1,8 @@
 // VaultZero Clean Email + Password Authentication Engine
 // - Sign In: Email + Password
 // - Create Account: Full Name + Email + Password
-// Salts & hashes passwords client-side using WebCrypto SHA-256.
+// Uses deterministic userId = 'u_' + sha256(email).slice(0, 20) so every email ALWAYS maps
+// to its own completely isolated vault database record & unique AES-256-GCM key.
 
 import { bufToHex, randomBytes, sha256Hex } from './crypto';
 import type { UserProfile } from '../types';
@@ -16,7 +17,7 @@ export interface StoredAccount {
   createdAt: number;
 }
 
-const ACCOUNTS_KEY = 'vz_email_accounts_v1';
+const ACCOUNTS_KEY = 'vz_email_accounts_v2';
 
 export function normalizeEmail(email: string): string {
   return email.trim().toLowerCase();
@@ -24,6 +25,11 @@ export function normalizeEmail(email: string): string {
 
 export function isValidEmail(email: string): boolean {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizeEmail(email));
+}
+
+export async function deriveUserIdFromEmail(email: string): Promise<string> {
+  const hash = await sha256Hex(normalizeEmail(email));
+  return `u_${hash.slice(0, 20)}`;
 }
 
 function loadAccounts(): Record<string, StoredAccount> {
@@ -59,12 +65,12 @@ export async function createAccount(
   const norm = normalizeEmail(email);
   const cleanName = fullName.trim();
   const accounts = loadAccounts();
-  const existing = accounts[norm];
+  const userId = await deriveUserIdFromEmail(norm);
   const saltHex = bufToHex(randomBytes(16));
   const passwordHashHex = await sha256Hex(`${saltHex}:${password}`);
 
   const profile = {
-    id: existing?.id || `usr_${Date.now()}`,
+    id: userId,
     name: cleanName,
     email: norm,
     avatarInitials: makeInitials(cleanName),
@@ -74,7 +80,7 @@ export async function createAccount(
     ...profile,
     saltHex,
     passwordHashHex,
-    createdAt: existing?.createdAt || Date.now(),
+    createdAt: Date.now(),
   };
   saveAccounts(accounts);
 

@@ -27,7 +27,7 @@ import {
   pushEncryptedIndexToGoogleDrive,
 } from './lib/cloudAdapters';
 import { clearAllL1Cache, clearSafeFromL1, deleteFileChunks } from './lib/storage';
-import { createInitialSeed } from './lib/seed';
+import { loadUserVault, saveUserVault } from './lib/userDb';
 import { downloadFilesAsZip } from './lib/zip';
 import { formatBytes, triggerBrowserDownload } from './lib/utils';
 
@@ -49,12 +49,9 @@ import { NewFolderModal } from './components/Modals';
 import { ShortcutsModal } from './components/ShortcutsModal';
 
 const GLOBAL_KEYS = {
-  user: 'vz_user_v1',
+  user: 'vz_active_user_v3',
   theme: 'vz_theme_v1',
 };
-
-/** Strictly namespace EVERY user's files, folders, clouds, shares, safe & settings by userId */
-const userStorageKey = (userId: string, name: string) => `vz_u_${userId}_${name}_v2`;
 
 const DEFAULT_AUTO_SYNC: AutoSyncConfig = {
   enabled: false, // STRICTLY OFF BY DEFAULT
@@ -95,9 +92,10 @@ function loadJson<T>(key: string, fallback: T): T {
   }
 }
 
-/** One-time cleanup of legacy un-scoped global v1 keys so zero cross-user leakage can survive */
-function purgeLegacyGlobalVaultKeys() {
+/** One-time purge of legacy un-scoped global storage & old chunk DB so no stale data ever leaks */
+function purgeLegacySharedData() {
   const legacyKeys = [
+    'vz_user_v1',
     'vz_files_v1',
     'vz_folders_v1',
     'vz_clouds_v1',
@@ -112,6 +110,14 @@ function purgeLegacyGlobalVaultKeys() {
     'vz_standard_device_key_v1',
   ];
   for (const k of legacyKeys) localStorage.removeItem(k);
+  try {
+    if (!localStorage.getItem('vz_purged_v3')) {
+      indexedDB.deleteDatabase('vaultzero_chunks_v1');
+      localStorage.setItem('vz_purged_v3', '1');
+    }
+  } catch {
+    // ignore
+  }
 }
 
 export function App() {
@@ -149,9 +155,8 @@ export function App() {
 
   const quickUploadRef = useRef<HTMLInputElement>(null);
 
-  // Purge old un-scoped v1 vault keys once
   useEffect(() => {
-    purgeLegacyGlobalVaultKeys();
+    purgeLegacySharedData();
   }, []);
 
   useEffect(() => {
@@ -159,13 +164,12 @@ export function App() {
     localStorage.setItem(GLOBAL_KEYS.theme, JSON.stringify(dark));
   }, [dark]);
 
-  // Persist active user pointer
   useEffect(() => {
     if (user) localStorage.setItem(GLOBAL_KEYS.user, JSON.stringify(user));
     else localStorage.removeItem(GLOBAL_KEYS.user);
   }, [user]);
 
-  // Load isolated vault strictly for the currently signed-in user.id
+  // Load ONLY this user's private IndexedDB record (new users start 100% EMPTY — 0 files, 0 folders!)
   useEffect(() => {
     if (!user) {
       clearAllL1Cache();
@@ -194,6 +198,7 @@ export function App() {
 
     let cancelled = false;
     const uid = user.id;
+    const uEmail = user.email;
     clearAllL1Cache();
     setLoadedForUserId(null);
     setBooting(true);
@@ -206,58 +211,60 @@ export function App() {
     setNav('drive');
 
     (async () => {
-      const key = await getOrCreateStandardKey(uid);
+      const [key, vault] = await Promise.all([
+        getOrCreateStandardKey(uid),
+        loadUserVault(uid),
+      ]);
       if (cancelled) return;
 
-      const uClouds = loadJson<CloudAccount[]>(
-        userStorageKey(uid, 'clouds'),
-        createDefaultCloudAccounts(user.email)
-      );
-      const uFolders = loadJson<FolderItem[]>(userStorageKey(uid, 'folders'), []);
-      const uFiles = loadJson<FileItem[]>(userStorageKey(uid, 'files'), []);
-      const uShares = loadJson<ShareRecord[]>(userStorageKey(uid, 'shares'), []);
-      const uAutoSync = loadJson<AutoSyncConfig>(userStorageKey(uid, 'autosync'), DEFAULT_AUTO_SYNC);
-      const uSyncLog = loadJson<AutoSyncLogEntry[]>(userStorageKey(uid, 'synclog'), []);
-      const uSettings = loadJson<StorageSettings>(userStorageKey(uid, 'settings'), DEFAULT_SETTINGS);
-      const uDevices = loadJson<DeviceSession[]>(userStorageKey(uid, 'devices'), defaultDevices());
-      const uSafeMeta = loadJson<SafeMeta | null>(userStorageKey(uid, 'safe_meta'), null);
-      const uLastSync = loadJson<number | null>(userStorageKey(uid, 'last_idx_sync'), null);
-
       setStandardKey(key);
-      setCloudAccounts(uClouds);
-      setShares(uShares);
-      setAutoSync(uAutoSync);
-      setSyncLog(uSyncLog);
-      setSettings(uSettings);
-      setDevices(uDevices);
-      setSafeMeta(uSafeMeta);
-      setLastIndexSyncAt(uLastSync);
-
-      const seededFlagKey = userStorageKey(uid, 'seeded');
-      if (!localStorage.getItem(seededFlagKey)) {
-        const defaults = createDefaultCloudAccounts(user.email);
-        setCloudAccounts(defaults);
-        const seed = await createInitialSeed(uid, key, defaults);
-        if (!cancelled) {
-          setFolders(seed.folders);
-          setFiles(seed.files);
-          localStorage.setItem(userStorageKey(uid, 'folders'), JSON.stringify(seed.folders));
-          localStorage.setItem(userStorageKey(uid, 'files'), JSON.stringify(seed.files));
-          localStorage.setItem(userStorageKey(uid, 'clouds'), JSON.stringify(defaults));
-          localStorage.setItem(seededFlagKey, '1');
-        }
+      if (vault) {
+        setFiles(vault.files || []);
+        setFolders(vault.folders || []);
+        setCloudAccounts(vault.cloudAccounts?.length ? vault.cloudAccounts : createDefaultCloudAccounts(uEmail));
+        setShares(vault.shares || []);
+        setAutoSync(vault.autoSync || DEFAULT_AUTO_SYNC);
+        setSyncLog(vault.syncLog || []);
+        setSettings(vault.settings || DEFAULT_SETTINGS);
+        setDevices(vault.devices?.length ? vault.devices : defaultDevices());
+        setSafeMeta(vault.safeMeta || null);
+        setLastIndexSyncAt(vault.lastIndexSyncAt || null);
       } else {
-        setFolders(uFolders);
-        setFiles(uFiles);
+        // Brand-new account: 100% CLEAN, EMPTY VAULT (no shared sample photos!)
+        const defaults = createDefaultCloudAccounts(uEmail);
+        const freshDevices = defaultDevices();
+        setFiles([]);
+        setFolders([]);
+        setCloudAccounts(defaults);
+        setShares([]);
+        setAutoSync(DEFAULT_AUTO_SYNC);
+        setSyncLog([]);
+        setSettings(DEFAULT_SETTINGS);
+        setDevices(freshDevices);
+        setSafeMeta(null);
+        setLastIndexSyncAt(null);
+        await saveUserVault({
+          userId: uid,
+          files: [],
+          folders: [],
+          cloudAccounts: defaults,
+          shares: [],
+          autoSync: DEFAULT_AUTO_SYNC,
+          syncLog: [],
+          settings: DEFAULT_SETTINGS,
+          devices: freshDevices,
+          safeMeta: null,
+          lastIndexSyncAt: null,
+          updatedAt: Date.now(),
+        });
       }
 
       if (!cancelled) {
         setLoadedForUserId(uid);
         setBooting(false);
-
         const shareId = new URLSearchParams(window.location.search).get('s');
-        if (shareId) {
-          const found = uShares.find((s) => s.id === shareId);
+        if (shareId && vault?.shares) {
+          const found = vault.shares.find((s) => s.id === shareId);
           if (found) setViewingShare(found);
         }
       }
@@ -268,48 +275,37 @@ export function App() {
     };
   }, [user]);
 
-  // Persist state strictly ONLY when loadedForUserId matches the active user.id (prevents ANY cross-user overwrite!)
+  // Persist entire vault snapshot strictly into IndexedDB keyed by active user.id
   useEffect(() => {
     if (!user || loadedForUserId !== user.id) return;
-    localStorage.setItem(userStorageKey(user.id, 'files'), JSON.stringify(files));
-  }, [files, user, loadedForUserId]);
-  useEffect(() => {
-    if (!user || loadedForUserId !== user.id) return;
-    localStorage.setItem(userStorageKey(user.id, 'folders'), JSON.stringify(folders));
-  }, [folders, user, loadedForUserId]);
-  useEffect(() => {
-    if (!user || loadedForUserId !== user.id) return;
-    localStorage.setItem(userStorageKey(user.id, 'clouds'), JSON.stringify(cloudAccounts));
-  }, [cloudAccounts, user, loadedForUserId]);
-  useEffect(() => {
-    if (!user || loadedForUserId !== user.id) return;
-    localStorage.setItem(userStorageKey(user.id, 'shares'), JSON.stringify(shares));
-  }, [shares, user, loadedForUserId]);
-  useEffect(() => {
-    if (!user || loadedForUserId !== user.id) return;
-    localStorage.setItem(userStorageKey(user.id, 'autosync'), JSON.stringify(autoSync));
-  }, [autoSync, user, loadedForUserId]);
-  useEffect(() => {
-    if (!user || loadedForUserId !== user.id) return;
-    localStorage.setItem(userStorageKey(user.id, 'synclog'), JSON.stringify(syncLog));
-  }, [syncLog, user, loadedForUserId]);
-  useEffect(() => {
-    if (!user || loadedForUserId !== user.id) return;
-    localStorage.setItem(userStorageKey(user.id, 'settings'), JSON.stringify(settings));
-  }, [settings, user, loadedForUserId]);
-  useEffect(() => {
-    if (!user || loadedForUserId !== user.id) return;
-    localStorage.setItem(userStorageKey(user.id, 'devices'), JSON.stringify(devices));
-  }, [devices, user, loadedForUserId]);
-  useEffect(() => {
-    if (!user || loadedForUserId !== user.id) return;
-    if (safeMeta) localStorage.setItem(userStorageKey(user.id, 'safe_meta'), JSON.stringify(safeMeta));
-    else localStorage.removeItem(userStorageKey(user.id, 'safe_meta'));
-  }, [safeMeta, user, loadedForUserId]);
-  useEffect(() => {
-    if (!user || loadedForUserId !== user.id) return;
-    if (lastIndexSyncAt) localStorage.setItem(userStorageKey(user.id, 'last_idx_sync'), JSON.stringify(lastIndexSyncAt));
-  }, [lastIndexSyncAt, user, loadedForUserId]);
+    saveUserVault({
+      userId: user.id,
+      files,
+      folders,
+      cloudAccounts,
+      shares,
+      autoSync,
+      syncLog,
+      settings,
+      devices,
+      safeMeta,
+      lastIndexSyncAt,
+      updatedAt: Date.now(),
+    }).catch(() => {});
+  }, [
+    user,
+    loadedForUserId,
+    files,
+    folders,
+    cloudAccounts,
+    shares,
+    autoSync,
+    syncLog,
+    settings,
+    devices,
+    safeMeta,
+    lastIndexSyncAt,
+  ]);
 
   const flash = (msg: string, undo?: () => void) => {
     setToast({ msg, undo });
@@ -344,15 +340,12 @@ export function App() {
     flash('Locked Safe secured · keys wiped from RAM');
   };
 
-  // Safe Auto-Lock inactivity timer
   useEffect(() => {
     if (!safeKey || settings.safeAutoLockMin === 0) return;
     let timer: ReturnType<typeof setTimeout>;
     const resetTimer = () => {
       clearTimeout(timer);
-      timer = setTimeout(() => {
-        handleLockSafe();
-      }, settings.safeAutoLockMin * 60_000);
+      timer = setTimeout(() => handleLockSafe(), settings.safeAutoLockMin * 60_000);
     };
     resetTimer();
     const events = ['mousemove', 'keydown', 'click', 'touchstart'];
@@ -364,7 +357,6 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [safeKey, settings.safeAutoLockMin]);
 
-  // Global keyboard shortcuts
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement;
@@ -438,9 +430,8 @@ export function App() {
         const existing = [...folders, ...createdFolders].find(
           (f) => f.inSafe === inSafe && f.parentId === parentId && f.name === part
         );
-        if (existing) {
-          parentId = existing.id;
-        } else {
+        if (existing) parentId = existing.id;
+        else {
           const nf: FolderItem = {
             id: `fld_${crypto.randomUUID().slice(0, 8)}`,
             name: part,
@@ -484,13 +475,11 @@ export function App() {
       }
       setFiles((prev) => [uploaded, ...prev]);
     }
-    if (createdFolders.length > 0) {
-      setFolders((prev) => [...createdFolders, ...prev]);
-    }
+    if (createdFolders.length > 0) setFolders((prev) => [...createdFolders, ...prev]);
     flash(
       `Encrypted ${list.length} file${list.length > 1 ? 's' : ''}${
-        createdFolders.length > 0 ? ` in ${createdFolders.length} folder${createdFolders.length > 1 ? 's' : ''}` : ''
-      }${savedByCompression > 0 ? ` · saved ${formatBytes(savedByCompression)}` : ''}`
+        savedByCompression > 0 ? ` · saved ${formatBytes(savedByCompression)}` : ''
+      }`
     );
   };
 
@@ -649,18 +638,18 @@ export function App() {
       ctx.fillText('Auto-Synced Camera Shot', 70, 300);
       ctx.font = '400 22px monospace';
       ctx.fillStyle = '#6EE7B7';
-      ctx.fillText(new Date().toLocaleString(), 70, 348);
+      ctx.fillText(`${user.email} · ${new Date().toLocaleTimeString()}`, 70, 348);
       bytes = await new Promise<Uint8Array>((resolve) =>
         canvas.toBlob(async (b) => resolve(new Uint8Array(await b!.arrayBuffer())), 'image/png')
       );
     } else if (kind === 'video') {
       fileName = `VID_${stamp}.txt`;
       mimeType = 'text/plain';
-      bytes = new TextEncoder().encode(`Simulated phone video captured at ${new Date().toISOString()}\nEncrypted & auto-synced via VaultZero.`);
+      bytes = new TextEncoder().encode(`Simulated video for ${user.email} captured at ${new Date().toISOString()}`);
     } else {
       fileName = `Receipt_${stamp}.md`;
       mimeType = 'text/markdown';
-      bytes = new TextEncoder().encode(`# Auto-Synced Phone Document\nCaptured: ${new Date().toLocaleString()}\nDestination: ${autoSync.destinationFolder}`);
+      bytes = new TextEncoder().encode(`# Private Document for ${user.email}\nCaptured: ${new Date().toLocaleString()}`);
     }
 
     const uploaded = await encryptAndUploadFile({
@@ -766,11 +755,11 @@ export function App() {
       return { viewFiles: files.filter((f) => f.inSafe && !f.trashed && (q ? matchSearch(f) : f.folderId === currentFolderId)), viewFolders: folders.filter((fl) => fl.inSafe), viewTitle: 'Locked Safe', viewSubtitle: 'Zero-knowledge encrypted · protected by Argon2id + 24-word key' };
     }
     const normal = files.filter((f) => !f.inSafe && !f.trashed);
-    if (nav === 'photos') return { viewFiles: normal.filter((f) => f.category === 'photo' && matchSearch(f)), viewFolders: [], viewTitle: 'Photos', viewSubtitle: 'Encrypted gallery with instant local cache previews' };
+    if (nav === 'photos') return { viewFiles: normal.filter((f) => f.category === 'photo' && matchSearch(f)), viewFolders: [], viewTitle: 'Photos', viewSubtitle: 'Your private encrypted gallery' };
     if (nav === 'videos') return { viewFiles: normal.filter((f) => f.category === 'video' && matchSearch(f)), viewFolders: [], viewTitle: 'Videos', viewSubtitle: 'Parallel multi-cloud chunk streaming' };
     if (nav === 'documents') return { viewFiles: normal.filter((f) => (f.category === 'document' || f.category === 'archive') && matchSearch(f)), viewFolders: [], viewTitle: 'Documents', viewSubtitle: 'PDFs, notes, spreadsheets, and archives' };
-    return { viewFiles: normal.filter((f) => (q ? matchSearch(f) : f.folderId === currentFolderId)), viewFolders: folders.filter((fl) => !fl.inSafe), viewTitle: 'All Files', viewSubtitle: `${cloudAccountsWithUsage.filter((c) => c.connected).length} free clouds unified · ₹0/month` };
-  }, [nav, files, folders, currentFolderId, searchQuery, cloudAccountsWithUsage]);
+    return { viewFiles: normal.filter((f) => (q ? matchSearch(f) : f.folderId === currentFolderId)), viewFolders: folders.filter((fl) => !fl.inSafe), viewTitle: 'All Files', viewSubtitle: `${cloudAccountsWithUsage.filter((c) => c.connected).length} free clouds unified · Private vault for ${user?.email || ''}` };
+  }, [nav, files, folders, currentFolderId, searchQuery, cloudAccountsWithUsage, user?.email]);
 
   if (!user) return <AuthScreen onSignIn={setUser} />;
 
@@ -879,7 +868,7 @@ export function App() {
         <div className="flex-1 min-h-0 overflow-hidden">
           {booting || loadedForUserId !== user.id ? (
             <div className="h-full flex items-center justify-center text-[13px] text-[var(--fg-muted)] animate-pulse-soft">
-              Opening your private encrypted vault…
+              Opening private vault for {user.email}…
             </div>
           ) : nav === 'clouds' ? (
             <CloudsView
