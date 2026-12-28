@@ -17,7 +17,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
       - run: npm --prefix apps/web ci
       - run: npm --prefix apps/web run build
       - name: Package Web/PWA + Promo Video
@@ -41,7 +41,7 @@ jobs:
         include:
           - os: windows-latest
             label: Windows (.exe/.msi)
-            args: ''
+            args: '--bundles nsis,msi'
           - os: macos-latest
             label: macOS (.dmg)
             args: '--bundles dmg'
@@ -52,7 +52,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
       - uses: dtolnay/rust-toolchain@stable
       - name: Install Linux dependencies
         if: runner.os == 'Linux'
@@ -73,22 +73,30 @@ jobs:
           releaseName: 'Vault-Zero ${{ github.ref_name }}'
           releaseDraft: false
           prerelease: false
+          includeUpdaterJson: false
           args: ${{ matrix.args }}
 
   android-apk:
     name: Android (.apk)
     runs-on: ubuntu-latest
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
       - uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
           java-version: '17'
-      - uses: android-actions/setup-android@v3
+      - name: Ensure Android SDK & accept licenses
+        run: |
+          echo "ANDROID_HOME=${ANDROID_HOME:-/usr/local/lib/android/sdk}" >> $GITHUB_ENV
+          SDK_BIN="${ANDROID_HOME:-/usr/local/lib/android/sdk}/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -f "$SDK_BIN" ]; then
+            SDK_BIN=$(find "${ANDROID_HOME:-/usr/local/lib/android/sdk}/cmdline-tools" -name sdkmanager | head -n 1)
+          fi
+          yes | "$SDK_BIN" --licenses > /dev/null 2>&1 || true
+          "$SDK_BIN" "platform-tools" "platforms;android-35" "build-tools;35.0.0" > /dev/null
       - name: Install mobile dependencies & prebuild Android
         working-directory: apps/mobile
         run: |
@@ -100,7 +108,12 @@ jobs:
       - name: Collect APK
         run: |
           APK=$(find apps/mobile/android/app/build/outputs/apk -name "*.apk" | head -n 1)
+          if [ -z "$APK" ]; then
+            echo "No APK generated!"
+            exit 1
+          fi
           cp "$APK" VaultZero-Android.apk
+          ls -lh VaultZero-Android.apk
       - uses: softprops/action-gh-release@v2
         if: startsWith(github.ref, 'refs/tags/')
         with:

@@ -3,6 +3,7 @@
     "name": "VaultZero",
     "slug": "vaultzero",
     "version": "1.0.0",
+    "icon": "./icon.png",
     "orientation": "portrait",
     "userInterfaceStyle": "automatic",
     "backgroundColor": "#09090B",
