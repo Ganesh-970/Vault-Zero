@@ -117,6 +117,22 @@ jobs:
           echo "android.kotlinVersion=1.9.25" >> android/gradle.properties
           echo "kotlinVersion=1.9.25" >> android/gradle.properties
           sed -i 's/1\.9\.24/1.9.25/g' android/build.gradle || true
+          find node_modules/@react-native android -name "libs.versions.toml" -exec sed -i 's/1\.9\.24/1.9.25/g' {} + 2>/dev/null || true
+          cat >> android/build.gradle <<'EOF'
+
+          subprojects {
+            tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).configureEach {
+              kotlinOptions {
+                freeCompilerArgs += [
+                  "-P",
+                  "plugin:androidx.compose.compiler.plugins.kotlin:suppressKotlinVersionCompatibilityCheck=true"
+                ]
+              }
+            }
+          }
+          EOF
+          echo "Verified kotlin refs:"
+          grep -rn "1.9.2" android/build.gradle android/gradle.properties || true
       - name: Build installable Android APK
         working-directory: apps/mobile/android
         run: |
