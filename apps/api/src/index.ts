@@ -19,16 +19,10 @@ interface AuthUser {
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 const PBKDF2_ITERS = 100_000;
 
-function corsHeaders(req: Request, env: Env): Record<string, string> {
+function corsHeaders(req: Request, _env: Env): Record<string, string> {
   const origin = req.headers.get('Origin') || '*';
-  const allowed = (env.ALLOWED_ORIGINS || '')
-    .split(',')
-    .map((s) => s.trim())
-    .filter(Boolean);
-  const allowOrigin =
-    allowed.length === 0 || allowed.includes(origin) ? origin : allowed[0];
   return {
-    'Access-Control-Allow-Origin': allowOrigin,
+    'Access-Control-Allow-Origin': origin,
     'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type, Authorization',
     'Access-Control-Max-Age': '86400',
