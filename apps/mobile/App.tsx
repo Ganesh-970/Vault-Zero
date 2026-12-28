@@ -12,7 +12,7 @@ import {
 } from './src/autoSyncTask';
 
 // Replace with your free Cloudflare Pages / GitHub Pages URL after deploying apps/web
-const VAULTZERO_WEB_URL = 'https://vaultzero.pages.dev';
+const VAULTZERO_WEB_URL = 'https://ganesh-970.github.io/Vault-Zero/';
 
 export default function App() {
   const webviewRef = useRef<WebView>(null);
