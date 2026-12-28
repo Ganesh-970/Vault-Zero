@@ -1,8 +1,5 @@
-// VaultZero Email + 4-Digit OTP + Password Authentication Engine
-// - Removes Google Sign-In completely.
-// - Generates cryptographically random 4-digit OTPs with 10-min expiry.
-// - Supports REAL email delivery via EmailJS Free Tier (200 emails/mo, ₹0, zero backend).
-// - When EmailJS keys aren't configured, shows the OTP cleanly in-app so users can test immediately.
+// VaultZero Simple Email + Password Authentication Engine (No OTP)
+// Salts & hashes passwords client-side using WebCrypto SHA-256.
 
 import { bufToHex, randomBytes, sha256Hex } from './crypto';
 import type { UserProfile } from '../types';
@@ -17,14 +14,7 @@ export interface StoredAccount {
   createdAt: number;
 }
 
-export interface EmailJsConfig {
-  serviceId: string;
-  templateId: string;
-  publicKey: string;
-}
-
 const ACCOUNTS_KEY = 'vz_email_accounts_v1';
-const EMAILJS_KEY = 'vz_emailjs_config_v1';
 
 export function normalizeEmail(email: string): string {
   return email.trim().toLowerCase();
@@ -50,72 +40,6 @@ function saveAccounts(accounts: Record<string, StoredAccount>): void {
 export function findAccountByEmail(email: string): StoredAccount | null {
   const accounts = loadAccounts();
   return accounts[normalizeEmail(email)] || null;
-}
-
-export function generate4DigitOtp(): string {
-  const rnd = new Uint32Array(1);
-  crypto.getRandomValues(rnd);
-  return String(rnd[0] % 10000).padStart(4, '0');
-}
-
-export function getEmailJsConfig(): EmailJsConfig | null {
-  const envService = import.meta.env.VITE_EMAILJS_SERVICE_ID as string | undefined;
-  const envTemplate = import.meta.env.VITE_EMAILJS_TEMPLATE_ID as string | undefined;
-  const envPublic = import.meta.env.VITE_EMAILJS_PUBLIC_KEY as string | undefined;
-  if (envService && envTemplate && envPublic) {
-    return { serviceId: envService, templateId: envTemplate, publicKey: envPublic };
-  }
-  try {
-    const raw = localStorage.getItem(EMAILJS_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as EmailJsConfig;
-    if (parsed.serviceId && parsed.templateId && parsed.publicKey) return parsed;
-  } catch {
-    // ignore
-  }
-  return null;
-}
-
-export function saveEmailJsConfig(cfg: EmailJsConfig | null): void {
-  if (!cfg) localStorage.removeItem(EMAILJS_KEY);
-  else localStorage.setItem(EMAILJS_KEY, JSON.stringify(cfg));
-}
-
-/**
- * Send a 4-digit OTP to the user's email.
- * - Uses EmailJS Free Tier API if configured (sends a real email for ₹0).
- * - Otherwise returns mode: 'sandbox' with the generated OTP so the app stays usable immediately.
- */
-export async function sendOtpEmail(
-  email: string,
-  otp: string
-): Promise<{ mode: 'sent' | 'sandbox'; error?: string }> {
-  const cfg = getEmailJsConfig();
-  if (!cfg) {
-    return { mode: 'sandbox' };
-  }
-  try {
-    const res = await fetch('https://api.emailjs.com/api/v1.0/email/send', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        service_id: cfg.serviceId,
-        template_id: cfg.templateId,
-        user_id: cfg.publicKey,
-        template_params: {
-          to_email: normalizeEmail(email),
-          otp_code: otp,
-          app_name: 'VaultZero',
-        },
-      }),
-    });
-    if (!res.ok) {
-      return { mode: 'sandbox', error: `EmailJS returned ${res.status}` };
-    }
-    return { mode: 'sent' };
-  } catch {
-    return { mode: 'sandbox', error: 'Network unavailable — switched to in-app OTP' };
-  }
 }
 
 export function deriveProfileFromEmail(email: string, id?: string): {
@@ -167,7 +91,7 @@ export async function createOrUpdateAccountPassword(
 
   return {
     ...profile,
-    mode: 'email_otp',
+    mode: 'email_password',
     signedInAt: Date.now(),
   };
 }
@@ -185,7 +109,7 @@ export async function verifyAccountPassword(
     name: acc.name,
     email: acc.email,
     avatarInitials: acc.avatarInitials,
-    mode: 'email_otp',
+    mode: 'email_password',
     signedInAt: Date.now(),
   };
 }
