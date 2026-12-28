@@ -166,12 +166,15 @@ export async function importRawKey(raw: Uint8Array): Promise<CryptoKey> {
 
 export async function encryptBytes(
   key: CryptoKey,
-  plain: ArrayBuffer | Uint8Array
+  plain: ArrayBuffer | Uint8Array,
+  additionalData?: Uint8Array
 ): Promise<{ cipher: Uint8Array; ivHex: string }> {
   const iv = randomBytes(12);
   const data = plain instanceof Uint8Array ? plain : new Uint8Array(plain);
+  const params: AesGcmParams = { name: 'AES-GCM', iv: iv as BufferSource };
+  if (additionalData) params.additionalData = additionalData as BufferSource;
   const encrypted = await crypto.subtle.encrypt(
-    { name: 'AES-GCM', iv: iv as BufferSource },
+    params,
     key,
     data as BufferSource
   );
@@ -181,12 +184,15 @@ export async function encryptBytes(
 export async function decryptBytes(
   key: CryptoKey,
   cipher: ArrayBuffer | Uint8Array,
-  ivHex: string
+  ivHex: string,
+  additionalData?: Uint8Array
 ): Promise<Uint8Array> {
   const iv = hexToBuf(ivHex);
   const data = cipher instanceof Uint8Array ? cipher : new Uint8Array(cipher);
+  const params: AesGcmParams = { name: 'AES-GCM', iv: iv as BufferSource };
+  if (additionalData) params.additionalData = additionalData as BufferSource;
   const plain = await crypto.subtle.decrypt(
-    { name: 'AES-GCM', iv: iv as BufferSource },
+    params,
     key,
     data as BufferSource
   );
@@ -303,6 +309,31 @@ export async function getOrCreateStandardKey(userId: string): Promise<CryptoKey>
     const raw = await exportRawKey(key);
     localStorage.setItem(legacyKeyName, bufToB64(raw));
     return key;
+  }
+}
+
+/** Return true when the user's standard key is stored as wrapped v3 ciphertext (never plaintext). */
+export function hasStandardKeyWrapped(userId: string): boolean {
+  return (
+    Boolean(localStorage.getItem(`vz_u_${userId}_wrapped_key_v3`)) &&
+    localStorage.getItem(`vz_u_${userId}_standard_key_v2`) === null
+  );
+}
+
+/** Delete wrapped standard key & IndexedDB wrapping key for a user (e.g., full local wipe). */
+export async function clearStandardKeyArtifacts(userId: string): Promise<void> {
+  localStorage.removeItem(`vz_u_${userId}_wrapped_key_v3`);
+  localStorage.removeItem(`vz_u_${userId}_standard_key_v2`);
+  try {
+    const db = await openKeystoreDB();
+    await new Promise<void>((resolve) => {
+      const tx = db.transaction(KEYSTORE_STORE, 'readwrite');
+      tx.objectStore(KEYSTORE_STORE).delete(`wrap_${userId}`);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    });
+  } catch {
+    // Non-fatal
   }
 }
 

@@ -33,6 +33,17 @@ import {
   uploadChunkToS3Endpoint,
 } from './cloudAdapters';
 import { apiGetChunk, apiPutChunk, getApiBaseUrl, getSessionToken } from './apiClient';
+import {
+  clearUploadCheckpoint,
+  getUploadCheckpoint,
+  IntegrityError,
+  logSyncEvent,
+  recordProviderFailure,
+  recordProviderSuccess,
+  retryWithBackoff,
+  saveUploadCheckpoint,
+  TokenExpiredError,
+} from './syncReliability';
 
 export const DEFAULT_CHUNK_SIZE = 512 * 1024;
 export const PROVIDER_META: Record<
@@ -304,6 +315,7 @@ async function uploadChunkToRealGoogleDrive(
     },
     body,
   });
+  if (res.status === 401) throw new TokenExpiredError('gdrive');
   if (!res.ok) throw new Error(`Google Drive upload failed (${res.status})`);
   const json = (await res.json()) as { id: string };
   return json.id;
@@ -313,6 +325,7 @@ async function downloadChunkFromRealGoogleDrive(accessToken: string, fileId: str
   const res = await fetch(`https://www.googleapis.com/drive/v3/files/${fileId}?alt=media`, {
     headers: { Authorization: `Bearer ${accessToken}` },
   });
+  if (res.status === 401) throw new TokenExpiredError('gdrive');
   if (!res.ok) throw new Error(`Google Drive download failed (${res.status})`);
   return new Uint8Array(await res.arrayBuffer());
 }
@@ -321,25 +334,55 @@ async function tryRemoteUpload(
   cloud: CloudAccount,
   chunkName: string,
   cipher: Uint8Array,
-  googleAccessToken?: string
-): Promise<string | undefined> {
+  googleAccessToken?: string,
+  retrySleep?: (ms: number) => Promise<void>
+): Promise<{ remoteId?: string; retries: number }> {
+  const hasRemote =
+    (cloud.provider === 'gdrive' && cloud.isRealConnection && Boolean(cloud.accessToken || googleAccessToken)) ||
+    (cloud.provider === 'onedrive' && Boolean(cloud.accessToken)) ||
+    (cloud.provider === 'dropbox' && Boolean(cloud.accessToken)) ||
+    ((cloud.provider === 'r2' || cloud.provider === 'b2') && Boolean(cloud.endpoint));
+
+  if (!hasRemote) return { remoteId: undefined, retries: 0 };
+
+  const t0 = performance.now();
   try {
-    if (cloud.provider === 'gdrive' && cloud.isRealConnection && (cloud.accessToken || googleAccessToken)) {
-      return await uploadChunkToRealGoogleDrive((cloud.accessToken || googleAccessToken)!, chunkName, cipher);
-    }
-    if (cloud.provider === 'onedrive' && cloud.accessToken) {
-      return await uploadChunkToOneDrive(cloud.accessToken, chunkName, cipher);
-    }
-    if (cloud.provider === 'dropbox' && cloud.accessToken) {
-      return await uploadChunkToDropbox(cloud.accessToken, chunkName, cipher);
-    }
-    if ((cloud.provider === 'r2' || cloud.provider === 'b2') && cloud.endpoint) {
-      return await uploadChunkToS3Endpoint(cloud.endpoint, chunkName, cipher, cloud.accessToken);
-    }
-  } catch {
-    // Gracefully fall back to local encrypted chunk vault
+    const result = await retryWithBackoff(
+      async () => {
+        if (cloud.provider === 'gdrive') {
+          return uploadChunkToRealGoogleDrive((cloud.accessToken || googleAccessToken)!, chunkName, cipher);
+        }
+        if (cloud.provider === 'onedrive') {
+          return uploadChunkToOneDrive(cloud.accessToken!, chunkName, cipher);
+        }
+        if (cloud.provider === 'dropbox') {
+          return uploadChunkToDropbox(cloud.accessToken!, chunkName, cipher);
+        }
+        return uploadChunkToS3Endpoint(cloud.endpoint!, chunkName, cipher, cloud.accessToken);
+      },
+      {
+        maxAttempts: 3,
+        baseDelayMs: 120,
+        provider: cloud.provider,
+        fileName: chunkName,
+        sleep: retrySleep,
+      }
+    );
+    recordProviderSuccess(cloud.provider, performance.now() - t0);
+    return { remoteId: result.value, retries: result.retries };
+  } catch (err) {
+    const expired = err instanceof TokenExpiredError;
+    recordProviderFailure(cloud.provider, err, { isTokenExpired: expired });
+    logSyncEvent({
+      kind: expired ? 'token_expired' : 'error',
+      provider: cloud.provider,
+      fileName: chunkName,
+      message: expired
+        ? `${cloud.provider} token expired during upload — fell back to local encrypted vault.`
+        : `${cloud.provider} upload failed after retries — fell back to local encrypted vault.`,
+    });
+    return { remoteId: undefined, retries: expired ? 0 : 2 };
   }
-  return undefined;
 }
 
 export async function encryptAndUploadFile(params: {
@@ -359,6 +402,8 @@ export async function encryptAndUploadFile(params: {
   compressPhotos?: boolean;
   compressQuality?: number;
   thumbnailOverride?: string;
+  resumeFromCheckpoint?: boolean;
+  retrySleep?: (ms: number) => Promise<void>;
   onProgress?: (job: TransferJob) => void;
 }): Promise<FileItem> {
   const {
@@ -374,6 +419,8 @@ export async function encryptAndUploadFile(params: {
     compressPhotos = false,
     compressQuality = 0.8,
     thumbnailOverride,
+    resumeFromCheckpoint = true,
+    retrySleep,
     onProgress,
   } = params;
 
@@ -399,26 +446,64 @@ export async function encryptAndUploadFile(params: {
 
   const totalChunks = Math.max(1, Math.ceil(bytes.byteLength / DEFAULT_CHUNK_SIZE));
   const chunkRefs: ChunkRef[] = new Array(totalChunks);
+  const completedMap: Record<number, ChunkRef> = {};
   let chunksDone = 0;
   let bytesDone = 0;
+  let resumedChunks = 0;
+  let totalRetries = 0;
+
+  // Resume from interrupted upload checkpoint if matching fileId & SHA-256 exist
+  if (resumeFromCheckpoint && params.id) {
+    const existingCp = await getUploadCheckpoint(userId, fileId);
+    if (existingCp && existingCp.sha256 === sha256 && existingCp.totalChunks === totalChunks) {
+      for (const [k, ref] of Object.entries(existingCp.completedChunks)) {
+        const idx = Number(k);
+        if (Number.isInteger(idx) && idx >= 0 && idx < totalChunks) {
+          const present = await getChunk(userId, fileId, idx);
+          if (present) {
+            chunkRefs[idx] = ref;
+            completedMap[idx] = ref;
+            chunksDone++;
+            bytesDone += ref.sizeBytes;
+            resumedChunks++;
+          }
+        }
+      }
+      if (resumedChunks > 0) {
+        logSyncEvent({
+          kind: 'resume',
+          fileName,
+          message: `Resumed upload from checkpoint: skipped ${resumedChunks}/${totalChunks} completed chunks.`,
+        });
+      }
+    }
+  }
 
   onProgress?.({
     id: fileId,
     name: fileName,
     direction: 'upload',
-    progress: 0,
-    bytesDone: 0,
+    progress: Math.round((chunksDone / totalChunks) * 100),
+    bytesDone,
     bytesTotal: bytes.byteLength,
     speedMBps: 0,
-    chunksDone: 0,
+    chunksDone,
     chunksTotal: totalChunks,
     status: 'active',
     inSafe,
-    note: redundancy ? '2-copy redundant AES-256-GCM' : inSafe ? 'Zero-knowledge Safe' : 'Parallel multi-cloud upload',
+    resumedChunks,
+    note:
+      resumedChunks > 0
+        ? `Resumed (${resumedChunks} chunks cached)`
+        : redundancy
+          ? '2-copy redundant AES-256-GCM'
+          : inSafe
+            ? 'Zero-knowledge Safe'
+            : 'Parallel multi-cloud upload',
   });
 
   const CONCURRENCY = 6;
-  const indices = Array.from({ length: totalChunks }, (_, i) => i);
+  const indices = Array.from({ length: totalChunks }, (_, i) => i).filter((i) => !completedMap[i]);
 
   for (let offset = 0; offset < indices.length; offset += CONCURRENCY) {
     const batch = indices.slice(offset, offset + CONCURRENCY);
@@ -431,7 +516,9 @@ export async function encryptAndUploadFile(params: {
         const primaryCloud = pickCloudForChunk(cloudAccounts, idx, targetCloud);
         const chunkName = `${fileId}_c${idx}.vzenc`;
 
-        const remoteId = await tryRemoteUpload(primaryCloud, chunkName, cipher, googleAccessToken);
+        const upRes = await tryRemoteUpload(primaryCloud, chunkName, cipher, googleAccessToken, retrySleep);
+        const remoteId = upRes.remoteId;
+        totalRetries += upRes.retries;
 
         let replicaCloudAccountId: string | undefined;
         let replicaProvider: CloudProviderId | undefined;
@@ -441,7 +528,15 @@ export async function encryptAndUploadFile(params: {
           const replicaCloud = pickCloudForChunk(cloudAccounts, idx + 1, 'auto', primaryCloud.id);
           replicaCloudAccountId = replicaCloud.id;
           replicaProvider = replicaCloud.provider;
-          replicaRemoteId = await tryRemoteUpload(replicaCloud, `${fileId}_r${idx}.vzenc`, cipher, googleAccessToken);
+          const repRes = await tryRemoteUpload(
+            replicaCloud,
+            `${fileId}_r${idx}.vzenc`,
+            cipher,
+            googleAccessToken,
+            retrySleep
+          );
+          replicaRemoteId = repRes.remoteId;
+          totalRetries += repRes.retries;
         }
 
         await putChunk(userId, fileId, idx, cipher);
@@ -449,7 +544,7 @@ export async function encryptAndUploadFile(params: {
           await apiPutChunk(fileId, idx, cipher).catch(() => {});
         }
 
-        chunkRefs[idx] = {
+        const ref: ChunkRef = {
           index: idx,
           cloudAccountId: primaryCloud.id,
           provider: primaryCloud.provider,
@@ -461,6 +556,8 @@ export async function encryptAndUploadFile(params: {
           replicaProvider,
           replicaRemoteId,
         };
+        chunkRefs[idx] = ref;
+        completedMap[idx] = ref;
 
         chunksDone++;
         bytesDone += plainChunk.byteLength;
@@ -478,10 +575,31 @@ export async function encryptAndUploadFile(params: {
           chunksTotal: totalChunks,
           status: 'active',
           inSafe,
+          retries: totalRetries,
+          resumedChunks,
         });
       })
     );
+    // Persist checkpoint after each batch so interrupted uploads can resume cleanly
+    if (resumeFromCheckpoint && chunksDone < totalChunks) {
+      await saveUploadCheckpoint({
+        userId,
+        fileId,
+        fileName,
+        mimeType,
+        totalBytes: bytes.byteLength,
+        chunkSize: DEFAULT_CHUNK_SIZE,
+        totalChunks,
+        sha256,
+        inSafe,
+        completedChunks: completedMap,
+        updatedAt: Date.now(),
+      });
+    }
   }
+
+  // Clear checkpoint once every chunk succeeded
+  await clearUploadCheckpoint(userId, fileId);
 
   if (!inSafe && !skipHotCache && bytes.byteLength <= 25 * 1024 * 1024) {
     await putHotCache(userId, fileId, bytes, mimeType);
@@ -505,6 +623,13 @@ export async function encryptAndUploadFile(params: {
   const totalMs = Math.max(1, Math.round(performance.now() - start));
   const finalSpeed = bytes.byteLength / (1024 * 1024) / Math.max(0.002, totalMs / 1000);
 
+  logSyncEvent({
+    kind: 'upload',
+    fileName,
+    latencyMs: totalMs,
+    message: `Uploaded ${totalChunks} encrypted chunk${totalChunks === 1 ? '' : 's'}${resumedChunks ? ` (${resumedChunks} resumed)` : ''}${totalRetries ? ` · ${totalRetries} retries` : ''}.`,
+  });
+
   onProgress?.({
     id: fileId,
     name: fileName,
@@ -518,6 +643,8 @@ export async function encryptAndUploadFile(params: {
     latencyMs: totalMs,
     status: 'done',
     inSafe,
+    retries: totalRetries,
+    resumedChunks,
   });
 
   return {
@@ -542,6 +669,7 @@ export async function encryptAndUploadFile(params: {
     lastLatencyMs: totalMs,
     thumbnailDataUrl,
     compressedFromBytes,
+    version: 1,
   };
 }
 
@@ -551,51 +679,111 @@ export async function downloadAndDecryptFile(params: {
   key: CryptoKey;
   bypassCache?: boolean;
   googleAccessToken?: string;
+  verifyIntegrity?: boolean;
+  retrySleep?: (ms: number) => Promise<void>;
   onProgress?: (job: TransferJob) => void;
-}): Promise<{ bytes: Uint8Array; latencyMs: number; speedMBps: number; cacheHit: boolean }> {
-  const { userId, item, key, bypassCache = false, googleAccessToken, onProgress } = params;
+}): Promise<{
+  bytes: Uint8Array;
+  latencyMs: number;
+  speedMBps: number;
+  cacheHit: boolean;
+  integrityVerified: boolean;
+}> {
+  const {
+    userId,
+    item,
+    key,
+    bypassCache = false,
+    googleAccessToken,
+    verifyIntegrity = true,
+    retrySleep,
+    onProgress,
+  } = params;
   const start = performance.now();
 
   if (!bypassCache && !item.inSafe) {
     const cached = await getHotCache(userId, item.id);
     if (cached) {
-      const latencyMs = Math.max(0.2, Number((performance.now() - start).toFixed(1)));
-      const speedMBps = item.sizeBytes / (1024 * 1024) / Math.max(0.0005, latencyMs / 1000);
-      onProgress?.({
-        id: `dl_${item.id}`,
-        name: item.name,
-        direction: 'download',
-        progress: 100,
-        bytesDone: item.sizeBytes,
-        bytesTotal: item.sizeBytes,
-        speedMBps,
-        chunksDone: item.chunkCount,
-        chunksTotal: item.chunkCount,
-        cacheHit: true,
-        latencyMs,
-        status: 'done',
-        inSafe: false,
-        note: 'Instant Vault Cache hit',
-      });
-      return { bytes: cached.bytes, latencyMs, speedMBps, cacheHit: true };
+      if (verifyIntegrity && item.sha256) {
+        const cachedHash = await sha256Hex(cached.bytes);
+        if (cachedHash !== item.sha256) {
+          await deleteHotCache(userId, item.id);
+          logSyncEvent({
+            kind: 'integrity_fail',
+            fileName: item.name,
+            message: 'Cached file failed SHA-256 verification — evicted cache and re-fetching.',
+          });
+        } else {
+          const latencyMs = Math.max(0.2, Number((performance.now() - start).toFixed(1)));
+          const speedMBps = item.sizeBytes / (1024 * 1024) / Math.max(0.0005, latencyMs / 1000);
+          onProgress?.({
+            id: `dl_${item.id}`,
+            name: item.name,
+            direction: 'download',
+            progress: 100,
+            bytesDone: item.sizeBytes,
+            bytesTotal: item.sizeBytes,
+            speedMBps,
+            chunksDone: item.chunkCount,
+            chunksTotal: item.chunkCount,
+            cacheHit: true,
+            latencyMs,
+            status: 'done',
+            inSafe: false,
+            note: 'Instant Vault Cache hit · SHA-256 verified',
+          });
+          return { bytes: cached.bytes, latencyMs, speedMBps, cacheHit: true, integrityVerified: true };
+        }
+      } else {
+        const latencyMs = Math.max(0.2, Number((performance.now() - start).toFixed(1)));
+        const speedMBps = item.sizeBytes / (1024 * 1024) / Math.max(0.0005, latencyMs / 1000);
+        return { bytes: cached.bytes, latencyMs, speedMBps, cacheHit: true, integrityVerified: false };
+      }
     }
   }
 
   const plainChunks: Uint8Array[] = new Array(item.chunks.length);
   let chunksDone = 0;
   let bytesDone = 0;
+  let totalRetries = 0;
 
   await Promise.all(
     item.chunks.map(async (chunkRef) => {
       let cipher: Uint8Array | null = null;
       if (chunkRef.provider === 'gdrive' && chunkRef.remoteId && googleAccessToken) {
+        const t0 = performance.now();
         try {
-          cipher = await downloadChunkFromRealGoogleDrive(googleAccessToken, chunkRef.remoteId);
-        } catch {
+          const res = await retryWithBackoff(
+            () => downloadChunkFromRealGoogleDrive(googleAccessToken, chunkRef.remoteId!),
+            {
+              maxAttempts: 3,
+              baseDelayMs: 100,
+              provider: 'gdrive',
+              fileName: item.name,
+              sleep: retrySleep,
+            }
+          );
+          cipher = res.value;
+          totalRetries += res.retries;
+          recordProviderSuccess('gdrive', performance.now() - t0);
+        } catch (err) {
+          recordProviderFailure('gdrive', err, { isTokenExpired: err instanceof TokenExpiredError });
           // Try redundant replica if available
           if (chunkRef.replicaProvider === 'gdrive' && chunkRef.replicaRemoteId) {
             try {
-              cipher = await downloadChunkFromRealGoogleDrive(googleAccessToken, chunkRef.replicaRemoteId);
+              const repRes = await retryWithBackoff(
+                () => downloadChunkFromRealGoogleDrive(googleAccessToken, chunkRef.replicaRemoteId!),
+                {
+                  maxAttempts: 2,
+                  baseDelayMs: 100,
+                  provider: 'gdrive',
+                  fileName: item.name,
+                  sleep: retrySleep,
+                }
+              );
+              cipher = repRes.value;
+              totalRetries += repRes.retries;
+              recordProviderSuccess('gdrive', performance.now() - t0);
             } catch {
               // Fall back to local encrypted mirror
             }
@@ -626,6 +814,7 @@ export async function downloadAndDecryptFile(params: {
         cacheHit: false,
         status: chunksDone === item.chunks.length ? 'done' : 'active',
         inSafe: item.inSafe,
+        retries: totalRetries,
       });
     })
   );
@@ -636,6 +825,26 @@ export async function downloadAndDecryptFile(params: {
   for (const c of plainChunks) {
     merged.set(c, offset);
     offset += c.byteLength;
+  }
+
+  let integrityVerified = false;
+  if (verifyIntegrity && item.sha256) {
+    const actualHash = await sha256Hex(merged);
+    if (actualHash !== item.sha256) {
+      await deleteHotCache(userId, item.id);
+      logSyncEvent({
+        kind: 'integrity_fail',
+        fileName: item.name,
+        message: `Full-file SHA-256 mismatch (expected ${item.sha256.slice(0, 10)}…, got ${actualHash.slice(0, 10)}…). Download rejected.`,
+      });
+      throw new IntegrityError(item.id, item.sha256, actualHash);
+    }
+    integrityVerified = true;
+    logSyncEvent({
+      kind: 'integrity_ok',
+      fileName: item.name,
+      message: `Verified SHA-256 (${actualHash.slice(0, 10)}…) across ${item.chunks.length} chunk${item.chunks.length === 1 ? '' : 's'}.`,
+    });
   }
 
   if (!item.inSafe && merged.byteLength <= 25 * 1024 * 1024) {
@@ -659,9 +868,11 @@ export async function downloadAndDecryptFile(params: {
     latencyMs,
     status: 'done',
     inSafe: item.inSafe,
+    retries: totalRetries,
+    note: integrityVerified ? 'SHA-256 integrity verified' : undefined,
   });
 
-  return { bytes: merged, latencyMs, speedMBps, cacheHit: false };
+  return { bytes: merged, latencyMs, speedMBps, cacheHit: false, integrityVerified };
 }
 
 export async function inspectRawCiphertextHex(userId: string, fileId: string, maxBytes = 128): Promise<string> {

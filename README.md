@@ -67,7 +67,8 @@ Every native app loads the verified live HTTPS build (`https://ganesh-970.github
 | **Measured Performance** | On-device `AES-256-GCM` measured at **~960–1,126 MB/s**, 4 MB chunked roundtrip at **552 MB/s**, and `Argon2id` at **46.7 ms** — see [BENCHMARKS.md](BENCHMARKS.md). |
 | **VaultDrop P2P** | Serverless **WebRTC** AirDrop-style transfers at full LAN speed — zero cloud quota used. |
 | **Mobile Auto-Sync** | Opt-in (default **OFF**). Filter by Photos, Videos (max MB), Documents, Other Files, Wi-Fi only, charging only, target cloud, or Safe routing. |
-| **Storage Utilities** | SHA-256 **Duplicate Finder**, opt-in **WebP Compressor**, **2-Copy Redundancy**, **Folder → ZIP**, nested uploads, and encrypted **`.vzbackup`** snapshots. |
+| **Reliable Multi-Cloud Sync** | Automatic exponential backoff retries, resumable upload checkpoints, conflict detection/resolution, `401` token-expiry alerts, live provider health dashboard, and mandatory full-file `SHA-256` verification. |
+| **Guided Onboarding & Tools** | Step-by-step free-cloud setup guide, SHA-256 **Duplicate Finder**, opt-in **WebP Compressor**, **2-Copy Redundancy**, **Folder → ZIP**, and encrypted **`.vzbackup`** snapshots. |
 | **Share Links** | Zero-knowledge viewer decrypts using the URL `#fragment` key — never transmitted to any server. |
 | **Simple Auth** | Standard Email & Password login (`Create Account` with Full Name, Email, Password — no OTP friction). |
 

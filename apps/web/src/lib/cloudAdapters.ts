@@ -3,6 +3,7 @@
 
 import type { CloudAccount, FileItem, FolderItem, SafeMeta } from '../types';
 import { decryptString, encryptString } from './crypto';
+import { TokenExpiredError } from './syncReliability';
 
 export interface CrossDeviceIndex {
   version: 1;
@@ -29,6 +30,7 @@ export async function pushEncryptedIndexToGoogleDrive(
     `https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id,name)`,
     { headers: { Authorization: `Bearer ${accessToken}` } }
   );
+  if (searchRes.status === 401) throw new TokenExpiredError('gdrive');
   if (!searchRes.ok) throw new Error(`Drive index search failed (${searchRes.status})`);
   const searchJson = (await searchRes.json()) as { files?: Array<{ id: string }> };
   const existingId = searchJson.files?.[0]?.id;
@@ -81,6 +83,7 @@ export async function pullEncryptedIndexFromGoogleDrive(
     `https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id)`,
     { headers: { Authorization: `Bearer ${accessToken}` } }
   );
+  if (searchRes.status === 401) throw new TokenExpiredError('gdrive');
   if (!searchRes.ok) throw new Error(`Drive index search failed (${searchRes.status})`);
   const searchJson = (await searchRes.json()) as { files?: Array<{ id: string }> };
   const existingId = searchJson.files?.[0]?.id;
@@ -113,6 +116,7 @@ export async function uploadChunkToOneDrive(
       body: cipher as BodyInit,
     }
   );
+  if (res.status === 401) throw new TokenExpiredError('onedrive');
   if (!res.ok) throw new Error(`OneDrive upload failed (${res.status})`);
   const json = (await res.json()) as { id: string };
   return json.id;
@@ -137,6 +141,7 @@ export async function uploadChunkToDropbox(
     },
     body: cipher as BodyInit,
   });
+  if (res.status === 401) throw new TokenExpiredError('dropbox');
   if (!res.ok) throw new Error(`Dropbox upload failed (${res.status})`);
   const json = (await res.json()) as { id: string };
   return json.id;
@@ -153,6 +158,7 @@ export async function uploadChunkToS3Endpoint(
   const headers: Record<string, string> = { 'Content-Type': 'application/octet-stream' };
   if (bearerToken) headers.Authorization = `Bearer ${bearerToken}`;
   const res = await fetch(url, { method: 'PUT', headers, body: cipher as BodyInit });
+  if (res.status === 401) throw new TokenExpiredError('r2');
   if (!res.ok) throw new Error(`S3/R2 upload failed (${res.status})`);
   return url;
 }

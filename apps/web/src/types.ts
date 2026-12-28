@@ -84,6 +84,10 @@ export interface FileItem {
   thumbnailDataUrl?: string;
   shareId?: string;
   compressedFromBytes?: number;
+  /** Monotonic version counter used for multi-cloud sync conflict detection */
+  version?: number;
+  /** Optional provider ETag / revision token from last sync */
+  etag?: string;
 }
 
 export interface FolderItem {
@@ -183,6 +187,8 @@ export interface TransferJob {
   status: 'active' | 'done' | 'error';
   inSafe?: boolean;
   note?: string;
+  retries?: number;
+  resumedChunks?: number;
 }
 
 export interface BenchmarkResult {

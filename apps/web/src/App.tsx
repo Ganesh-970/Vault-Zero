@@ -26,6 +26,14 @@ import {
   pullEncryptedIndexFromGoogleDrive,
   pushEncryptedIndexToGoogleDrive,
 } from './lib/cloudAdapters';
+import {
+  detectFileConflict,
+  dismissConflict,
+  recordConflict,
+  resolveFileConflict,
+  type ConflictResolution,
+  type SyncConflict,
+} from './lib/syncReliability';
 import { clearAllL1Cache, clearSafeFromL1, deleteFileChunks } from './lib/storage';
 import { loadUserVault, saveUserVault } from './lib/userDb';
 import {
@@ -764,14 +772,54 @@ export function App() {
     try {
       const remote = await pullEncryptedIndexFromGoogleDrive(user.googleAccessToken, standardKey);
       if (!remote) { flash('No remote index found yet — push first'); return; }
-      setFiles(remote.files);
+      const localMap = new Map(files.map((f) => [f.id, f]));
+      let conflictCount = 0;
+      const merged: FileItem[] = [];
+      const seen = new Set<string>();
+      for (const rf of remote.files) {
+        seen.add(rf.id);
+        const lf = localMap.get(rf.id);
+        if (lf) {
+          const cf = detectFileConflict(lf, rf);
+          if (cf) {
+            recordConflict(cf);
+            conflictCount++;
+            merged.push(lf);
+            continue;
+          }
+        }
+        merged.push(rf);
+      }
+      for (const lf of files) {
+        if (!seen.has(lf.id)) merged.push(lf);
+      }
+      setFiles(merged);
       setFolders(remote.folders);
       if (remote.safeMeta) setSafeMeta(remote.safeMeta);
       setLastIndexSyncAt(Date.now());
-      flash(`Synced ${remote.files.length} files across devices`);
+      flash(
+        conflictCount > 0
+          ? `Synced ${merged.length} files · ${conflictCount} conflict${conflictCount > 1 ? 's' : ''} need review`
+          : `Synced ${merged.length} files across devices`
+      );
     } catch (e) {
       flash(e instanceof Error ? e.message : 'Index pull failed');
     }
+  };
+
+  const handleResolveConflict = (conflict: SyncConflict, strategy: ConflictResolution) => {
+    const resolved = resolveFileConflict(conflict, strategy);
+    setFiles((prev) => {
+      const next = prev.map((f) => (f.id === conflict.fileId ? resolved.primary : f));
+      if (resolved.extraCopy) next.push(resolved.extraCopy);
+      return next;
+    });
+    dismissConflict(conflict.fileId);
+    flash(
+      strategy === 'keep_both'
+        ? `Kept both versions of ${conflict.fileName}`
+        : `Resolved conflict for ${conflict.fileName} (${strategy.replace('_', ' ')})`
+    );
   };
 
   const handleAddCloud = (
@@ -931,6 +979,7 @@ export function App() {
               onAddAccount={handleAddCloud}
               onPushIndex={handlePushIndex}
               onPullIndex={handlePullIndex}
+              onResolveConflict={handleResolveConflict}
               hasGoogleLive={Boolean(user.googleAccessToken)}
               lastIndexSyncAt={lastIndexSyncAt}
             />

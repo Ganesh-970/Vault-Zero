@@ -9,8 +9,9 @@
 
 | Layer | Automated Tests | Independent External Audit |
 |---|---|---|
-| Client-side cryptography (`crypto.ts`) | ✅ Unit tested (Vitest) | ⏳ Pending |
-| Multi-chunk upload/download & per-user storage (`cloudEngine.ts`, `storage.ts`) | ✅ Integration tested (Vitest + `fake-indexeddb`) | ⏳ Pending |
+| Client-side cryptography (`crypto.ts`) | ✅ Expanded unit tests (Vitest: roundtrips, empty/unicode, AAD, IV/tag tamper, wrong pw/recovery, 12 MB large file, storage dump) | ⏳ Pending |
+| Multi-chunk upload/download, integrity & per-user storage (`cloudEngine.ts`, `storage.ts`) | ✅ Integration tested (Vitest + `fake-indexeddb`, full-file SHA-256 verification, 6 MB 12-chunk) | ⏳ Pending |
+| Sync reliability (`syncReliability.ts`: backoff, resume, conflicts, token expiry, health) | ✅ Unit & integration tested | ⏳ Pending |
 | Cloud failure, failover & tamper recovery | ✅ Failure-injection E2E tested | ⏳ Pending |
 | Cloudflare Worker & D1 `owner_id` isolation (`apps/api/src/index.ts`) | ✅ Unit + live D1 smoke tested | ⏳ Pending |
 | Dependency vulnerabilities (`npm audit`) | ✅ Automated in CI (`0` high/moderate) | ⏳ Pending |

@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   bufToB64,
   bufToHex,
+  clearStandardKeyArtifacts,
   decryptBytes,
   decryptString,
   encryptBytes,
@@ -10,8 +11,10 @@ import {
   exportRawKey,
   generateDataKey,
   getOrCreateStandardKey,
+  hasStandardKeyWrapped,
   hexToBuf,
   importEncryptedBackup,
+  importRawKey,
   resetSafePasswordWithMasterKey,
   setupLockedSafe,
   sha256Hex,
@@ -132,5 +135,93 @@ describe('crypto engine (AES-256-GCM, SHA-256, Argon2id Safe, Key Wrapping)', ()
     const restored = await importEncryptedBackup<typeof sample>('backup-pw-42', blob);
     expect(restored).toEqual(sample);
     await expect(importEncryptedBackup('wrong-pw', blob)).rejects.toThrow();
+  });
+
+  it('handles empty payloads, unicode/emoji text, and detects AAD tampering', async () => {
+    const key = await generateDataKey();
+
+    // Empty bytes
+    const empty = new Uint8Array(0);
+    const encEmpty = await encryptBytes(key, empty);
+    expect(await decryptBytes(key, encEmpty.cipher, encEmpty.ivHex)).toEqual(empty);
+
+    // Unicode / emoji
+    const msg = 'VaultZero 🔐 — ಕನ್ನಡ / తెలుగు / 日本語 / €₹$';
+    const encMsg = await encryptString(key, msg);
+    expect(await decryptString(key, encMsg.cipherHex, encMsg.ivHex)).toBe(msg);
+
+    // Optional AAD binding rejects mismatched metadata
+    const aad = new TextEncoder().encode('file:f1:chunk:0');
+    const wrongAad = new TextEncoder().encode('file:f1:chunk:1');
+    const encAad = await encryptBytes(key, new Uint8Array([1, 2, 3, 4]), aad);
+    expect(await decryptBytes(key, encAad.cipher, encAad.ivHex, aad)).toEqual(new Uint8Array([1, 2, 3, 4]));
+    await expect(decryptBytes(key, encAad.cipher, encAad.ivHex, wrongAad)).rejects.toThrow();
+  });
+
+  it('detects modified IV and modified GCM authentication tag', async () => {
+    const key = await generateDataKey();
+    const { cipher, ivHex } = await encryptBytes(key, new TextEncoder().encode('integrity-check'));
+
+    // Flip 1 bit in IV
+    const badIv = hexToBuf(ivHex);
+    badIv[5] ^= 0x01;
+    await expect(decryptBytes(key, cipher, bufToHex(badIv))).rejects.toThrow();
+
+    // Flip 1 bit in the final 16-byte GCM authentication tag
+    const badTag = new Uint8Array(cipher);
+    badTag[badTag.length - 1] ^= 0x80;
+    await expect(decryptBytes(key, badTag, ivHex)).rejects.toThrow();
+  });
+
+  it('rejects a full 24-word recovery key with even one wrong word', async () => {
+    const { meta, recoveryWords } = await setupLockedSafe('StrongPass!2026');
+    const altered = [...recoveryWords];
+    altered[11] = altered[11] === 'anchor' ? 'zephyr' : 'anchor';
+    await expect(unlockSafeWithRecovery(meta, altered.join(' '))).rejects.toThrow();
+
+    // Swapping word order must also fail
+    const swapped = [...recoveryWords];
+    [swapped[0], swapped[1]] = [swapped[1], swapped[0]];
+    if (swapped[0] !== swapped[1]) {
+      await expect(unlockSafeWithRecovery(meta, swapped.join(' '))).rejects.toThrow();
+    }
+  });
+
+  it('prevents key recovery from exposed localStorage alone and supports full artifact wipe', async () => {
+    const userId = 'u_storage_dump';
+    const key = await getOrCreateStandardKey(userId);
+    expect(hasStandardKeyWrapped(userId)).toBe(true);
+
+    const wrappedStr = localStorage.getItem(`vz_u_${userId}_wrapped_key_v3`)!;
+    const wrapped = JSON.parse(wrappedStr) as { cipherHex: string; ivHex: string };
+    // Ciphertext in localStorage is NOT a raw 32-byte AES key (contains 16-byte GCM tag)
+    const cipherBytes = hexToBuf(wrapped.cipherHex);
+    expect(cipherBytes.byteLength).toBe(48);
+
+    // Attempting to import localStorage dump directly as an AES-256 key fails
+    await expect(importRawKey(cipherBytes)).rejects.toThrow();
+    // Validating decryption succeeds with handle but cannot be exported
+    const { cipherHex, ivHex } = await encryptString(key, 'private');
+    expect(await decryptString(key, cipherHex, ivHex)).toBe('private');
+    await expect(exportRawKey(key)).rejects.toThrow();
+
+    await clearStandardKeyArtifacts(userId);
+    expect(hasStandardKeyWrapped(userId)).toBe(false);
+    expect(localStorage.getItem(`vz_u_${userId}_wrapped_key_v3`)).toBeNull();
+  });
+
+  it('encrypts and decrypts a large 12 MB payload cleanly with SHA-256 match', async () => {
+    const key = await generateDataKey();
+    const size = 12 * 1024 * 1024;
+    const large = new Uint8Array(size);
+    for (let i = 0; i < size; i += 64) {
+      large[i] = (i * 29) & 255;
+      if (i + 1 < size) large[i + 1] = (i >> 10) & 255;
+    }
+    const origHash = await sha256Hex(large);
+    const { cipher, ivHex } = await encryptBytes(key, large);
+    expect(cipher.byteLength).toBe(size + 16); // AES-GCM 16-byte tag
+    const dec = await decryptBytes(key, cipher, ivHex);
+    expect(await sha256Hex(dec)).toBe(origHash);
   });
 });
