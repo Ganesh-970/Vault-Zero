@@ -1,0 +1,13 @@
+[package]
+name = "vaultzero-desktop"
+version = "1.0.0"
+description = "VaultZero native desktop wrapper for macOS and Windows (~10 MB binary)"
+edition = "2021"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

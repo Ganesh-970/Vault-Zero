@@ -1,0 +1,39 @@
+{
+  "expo": {
+    "name": "VaultZero",
+    "slug": "vaultzero",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "automatic",
+    "backgroundColor": "#09090B",
+    "ios": {
+      "bundleIdentifier": "app.vaultzero.mobile",
+      "supportsTablet": true,
+      "infoPlist": {
+        "NSFaceIDUsageDescription": "Unlock VaultZero and your Locked Safe using Face ID.",
+        "NSPhotoLibraryUsageDescription": "Required only if you turn ON optional Auto-Sync for photos and videos.",
+        "UIBackgroundModes": ["fetch"]
+      }
+    },
+    "android": {
+      "package": "app.vaultzero.mobile",
+      "permissions": [
+        "READ_MEDIA_IMAGES",
+        "READ_MEDIA_VIDEO",
+        "USE_BIOMETRIC",
+        "RECEIVE_BOOT_COMPLETED"
+      ]
+    },
+    "plugins": [
+      "expo-local-authentication",
+      "expo-secure-store",
+      [
+        "expo-media-library",
+        {
+          "photosPermission": "VaultZero accesses your photos only when you enable Auto-Sync (OFF by default).",
+          "savePhotosPermission": "Save downloaded photos back to your gallery."
+        }
+      ]
+    ]
+  }
+}

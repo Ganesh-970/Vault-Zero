@@ -1,0 +1,107 @@
+name: Build & Publish Cross-Platform Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  web-pwa:
+    name: Web / PWA Zip
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: npm --prefix apps/web ci
+      - run: npm --prefix apps/web run build
+      - name: Package Web/PWA + Promo Video
+        run: |
+          mkdir -p release-web
+          cp -r apps/web/dist/* release-web/
+          cd release-web && zip -r ../VaultZero-Web-PWA.zip .
+      - uses: softprops/action-gh-release@v2
+        if: startsWith(github.ref, 'refs/tags/')
+        with:
+          files: |
+            VaultZero-Web-PWA.zip
+            assets/vaultzero-promo-20s.mp4
+
+  desktop:
+    name: Desktop (${{ matrix.label }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            label: Windows (.exe/.msi)
+            args: ''
+          - os: macos-latest
+            label: macOS (.dmg)
+            args: '--bundles dmg'
+          - os: ubuntu-latest
+            label: Linux (.AppImage/.deb)
+            args: '--bundles appimage,deb'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libssl-dev
+      - name: Install web dependencies & build
+        run: |
+          npm --prefix apps/web ci
+          npm --prefix apps/web run build
+      - name: Build Tauri v2 installer
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          projectPath: apps/desktop
+          tagName: ${{ github.ref_name }}
+          releaseName: 'Vault-Zero ${{ github.ref_name }}'
+          releaseDraft: false
+          prerelease: false
+          args: ${{ matrix.args }}
+
+  android-apk:
+    name: Android (.apk)
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - name: Install mobile dependencies & prebuild Android
+        working-directory: apps/mobile
+        run: |
+          npm install --legacy-peer-deps
+          npx expo prebuild --platform android --non-interactive
+      - name: Build installable Android APK
+        working-directory: apps/mobile/android
+        run: ./gradlew assembleRelease --no-daemon || ./gradlew assembleDebug --no-daemon
+      - name: Collect APK
+        run: |
+          APK=$(find apps/mobile/android/app/build/outputs/apk -name "*.apk" | head -n 1)
+          cp "$APK" VaultZero-Android.apk
+      - uses: softprops/action-gh-release@v2
+        if: startsWith(github.ref, 'refs/tags/')
+        with:
+          files: VaultZero-Android.apk

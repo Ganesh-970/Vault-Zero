@@ -1,0 +1,13 @@
+{
+  "name": "vaultzero",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Minimalist, ₹0-cost encrypted multi-cloud vault with optional zero-knowledge Locked Safe, ultra-fast parallel downloads, and customizable mobile auto-sync.",
+  "scripts": {
+    "dev": "npm --prefix apps/web run dev",
+    "build": "npm --prefix apps/web run build",
+    "preview": "npm --prefix apps/web run preview",
+    "install:web": "npm --prefix apps/web install",
+    "mobile": "npm --prefix apps/mobile start"
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "name": "VaultZero — Encrypted Multi-Cloud Vault",
+  "short_name": "VaultZero",
+  "description": "One ultra-fast, encrypted vault combining all your free clouds with optional Locked Safe.",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#09090B",
+  "theme_color": "#09090B",
+  "orientation": "any",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
