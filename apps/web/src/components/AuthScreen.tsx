@@ -6,6 +6,7 @@ import {
   ArrowRight,
   Lock,
   Mail,
+  User,
   Download,
   Calculator,
   Play,
@@ -16,7 +17,7 @@ import {
 } from 'lucide-react';
 import type { UserProfile } from '../types';
 import {
-  createOrUpdateAccountPassword,
+  createAccount,
   findAccountByEmail,
   isValidEmail,
   normalizeEmail,
@@ -35,12 +36,14 @@ const PLANS = [
 
 export const AuthScreen: React.FC<AuthScreenProps> = ({ onSignIn }) => {
   const [tab, setTab] = useState<'login' | 'signup'>('login');
+  const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPw, setShowPw] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [suggestSignup, setSuggestSignup] = useState(false);
 
   const [planIdx, setPlanIdx] = useState(0);
   const [showPromo, setShowPromo] = useState(false);
@@ -55,9 +58,17 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onSignIn }) => {
     return () => window.removeEventListener('beforeinstallprompt', handler);
   }, []);
 
+  const switchTab = (next: 'login' | 'signup') => {
+    setTab(next);
+    setError('');
+    setSuggestSignup(false);
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
+    setSuggestSignup(false);
+
     const norm = normalizeEmail(email);
     if (!isValidEmail(norm)) {
       setError('Please enter a valid email address.');
@@ -73,9 +84,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onSignIn }) => {
       const existing = findAccountByEmail(norm);
       if (tab === 'login') {
         if (!existing) {
-          // Smooth first-time onboarding if user hasn't created this email yet
-          const created = await createOrUpdateAccountPassword(norm, password);
-          onSignIn(created);
+          setError('No account found for this email yet.');
+          setSuggestSignup(true);
           return;
         }
         const verified = await verifyAccountPassword(norm, password);
@@ -85,11 +95,19 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onSignIn }) => {
         }
         onSignIn(verified);
       } else {
+        if (fullName.trim().length < 2) {
+          setError('Please enter your full name.');
+          return;
+        }
+        if (existing) {
+          setError('An account with this email already exists. Switch to Sign In.');
+          return;
+        }
         if (password !== confirmPassword) {
           setError('Passwords do not match.');
           return;
         }
-        const user = await createOrUpdateAccountPassword(norm, password);
+        const user = await createAccount(fullName, norm, password);
         onSignIn(user);
       }
     } finally {
@@ -145,19 +163,17 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onSignIn }) => {
             All your free clouds.<br />One blazing vault.
           </h1>
           <p className="text-[14px] leading-relaxed text-[var(--fg-muted)]">
-            Sign in with your email and password to access your encrypted multi-cloud vault.
+            {tab === 'login'
+              ? 'Sign in with your email and password.'
+              : 'New here? Create your free encrypted account in seconds.'}
           </p>
         </div>
 
         <div className="surface rounded-2xl p-6 shadow-[var(--shadow-md)] space-y-4">
-          {/* Clean Login / Create Account toggle */}
           <div className="flex p-0.5 rounded-xl bg-[var(--bg-subtle)] border border-[var(--border)]">
             <button
               type="button"
-              onClick={() => {
-                setTab('login');
-                setError('');
-              }}
+              onClick={() => switchTab('login')}
               className={`flex-1 h-8.5 rounded-lg text-[13px] font-medium transition-colors ${
                 tab === 'login'
                   ? 'bg-[var(--bg-elevated)] text-[var(--fg)] shadow-[var(--shadow-sm)]'
@@ -168,10 +184,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onSignIn }) => {
             </button>
             <button
               type="button"
-              onClick={() => {
-                setTab('signup');
-                setError('');
-              }}
+              onClick={() => switchTab('signup')}
               className={`flex-1 h-8.5 rounded-lg text-[13px] font-medium transition-colors ${
                 tab === 'signup'
                   ? 'bg-[var(--bg-elevated)] text-[var(--fg)] shadow-[var(--shadow-sm)]'
@@ -183,18 +196,39 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onSignIn }) => {
           </div>
 
           <form onSubmit={handleSubmit} className="space-y-3.5">
+            {tab === 'signup' && (
+              <label className="block space-y-1.5">
+                <span className="text-[12px] font-medium text-[var(--fg-muted)] flex items-center gap-1.5">
+                  <User className="w-3.5 h-3.5" /> Full name
+                </span>
+                <input
+                  type="text"
+                  autoFocus
+                  required
+                  value={fullName}
+                  onChange={(e) => {
+                    setFullName(e.target.value);
+                    setError('');
+                  }}
+                  placeholder="Enter your name"
+                  className="w-full h-11 px-3.5 rounded-xl bg-[var(--bg-subtle)] border border-[var(--border)] text-[14px] placeholder:text-[var(--fg-subtle)] focus:outline-none focus:border-[var(--emerald)]"
+                />
+              </label>
+            )}
+
             <label className="block space-y-1.5">
               <span className="text-[12px] font-medium text-[var(--fg-muted)] flex items-center gap-1.5">
                 <Mail className="w-3.5 h-3.5" /> Email address
               </span>
               <input
                 type="email"
-                autoFocus
+                autoFocus={tab === 'login'}
                 required
                 value={email}
                 onChange={(e) => {
                   setEmail(e.target.value);
                   setError('');
+                  setSuggestSignup(false);
                 }}
                 placeholder="you@example.com"
                 className="w-full h-11 px-3.5 rounded-xl bg-[var(--bg-subtle)] border border-[var(--border)] text-[14px] placeholder:text-[var(--fg-subtle)] focus:outline-none focus:border-[var(--emerald)]"
@@ -244,21 +278,59 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onSignIn }) => {
               </label>
             )}
 
-            {error && <p className="text-[12px] text-[var(--rose)]">{error}</p>}
+            {error && (
+              <div className="space-y-2">
+                <p className="text-[12px] text-[var(--rose)]">{error}</p>
+                {suggestSignup && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setConfirmPassword(password);
+                      switchTab('signup');
+                    }}
+                    className="w-full h-9 rounded-lg border border-[var(--emerald)]/30 bg-[var(--emerald-soft)] text-[var(--emerald)] text-[12.5px] font-medium"
+                  >
+                    Create a new account with this email →
+                  </button>
+                )}
+              </div>
+            )}
 
             <button
               type="submit"
               disabled={busy}
               className="w-full h-11 rounded-xl bg-[var(--accent)] text-[var(--accent-fg)] font-medium text-[14px] flex items-center justify-center gap-2 hover:opacity-92 transition-opacity shadow-[var(--shadow-sm)]"
             >
-              {busy
-                ? 'Signing in…'
-                : tab === 'login'
-                ? 'Sign In'
-                : 'Create Free Vault'}
+              {busy ? 'Please wait…' : tab === 'login' ? 'Sign In' : 'Create Account'}
               <ArrowRight className="w-4 h-4 opacity-80" />
             </button>
           </form>
+
+          <div className="text-center pt-1 border-t border-[var(--border)] text-[12px] text-[var(--fg-subtle)]">
+            {tab === 'login' ? (
+              <>
+                New to VaultZero?{' '}
+                <button
+                  type="button"
+                  onClick={() => switchTab('signup')}
+                  className="font-medium text-[var(--emerald)] hover:underline"
+                >
+                  Create an account
+                </button>
+              </>
+            ) : (
+              <>
+                Already have an account?{' '}
+                <button
+                  type="button"
+                  onClick={() => switchTab('login')}
+                  className="font-medium text-[var(--emerald)] hover:underline"
+                >
+                  Sign in
+                </button>
+              </>
+            )}
+          </div>
         </div>
 
         {/* 5-year savings calculator */}

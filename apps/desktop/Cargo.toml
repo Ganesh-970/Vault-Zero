@@ -1,6 +1,6 @@
 [package]
 name = "vaultzero-desktop"
-version = "1.0.2"
+version = "2.0.0"
 description = "VaultZero native desktop wrapper for macOS and Windows (~10 MB binary)"
 edition = "2021"
 

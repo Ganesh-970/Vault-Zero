@@ -1,4 +1,6 @@
-// VaultZero Simple Email + Password Authentication Engine (No OTP)
+// VaultZero Clean Email + Password Authentication Engine
+// - Sign In: Email + Password
+// - Create Account: Full Name + Email + Password
 // Salts & hashes passwords client-side using WebCrypto SHA-256.
 
 import { bufToHex, randomBytes, sha256Hex } from './crypto';
@@ -42,44 +44,31 @@ export function findAccountByEmail(email: string): StoredAccount | null {
   return accounts[normalizeEmail(email)] || null;
 }
 
-export function deriveProfileFromEmail(email: string, id?: string): {
-  id: string;
-  name: string;
-  email: string;
-  avatarInitials: string;
-} {
-  const norm = normalizeEmail(email);
-  const local = norm.split('@')[0].replace(/[._-]+/g, ' ');
-  const name =
-    local
-      .split(' ')
-      .filter(Boolean)
-      .map((w) => w[0].toUpperCase() + w.slice(1))
-      .join(' ') || 'Vault User';
-  const avatarInitials = name
-    .split(' ')
-    .slice(0, 2)
-    .map((p) => p[0])
-    .join('')
-    .toUpperCase();
-  return {
-    id: id || `usr_${Date.now()}`,
-    name,
-    email: norm,
-    avatarInitials,
-  };
+function makeInitials(fullName: string): string {
+  const parts = fullName.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return 'VZ';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
 }
 
-export async function createOrUpdateAccountPassword(
+export async function createAccount(
+  fullName: string,
   email: string,
   password: string
 ): Promise<UserProfile> {
   const norm = normalizeEmail(email);
+  const cleanName = fullName.trim();
   const accounts = loadAccounts();
   const existing = accounts[norm];
   const saltHex = bufToHex(randomBytes(16));
   const passwordHashHex = await sha256Hex(`${saltHex}:${password}`);
-  const profile = deriveProfileFromEmail(norm, existing?.id);
+
+  const profile = {
+    id: existing?.id || `usr_${Date.now()}`,
+    name: cleanName,
+    email: norm,
+    avatarInitials: makeInitials(cleanName),
+  };
 
   accounts[norm] = {
     ...profile,
