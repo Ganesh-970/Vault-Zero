@@ -31,7 +31,7 @@ jobs:
       - run: npm --prefix apps/web ci
       - run: npm --prefix apps/web run build
         env:
-          VITE_API_URL: https://vaultzero-api.vsgchowdary970.workers.dev
+          VITE_API_URL: https://vaultzero-api.ganesh970-vault.workers.dev
       - name: Package Web/PWA + Promo Video
         run: |
           mkdir -p release-web

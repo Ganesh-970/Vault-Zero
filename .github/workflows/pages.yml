@@ -28,7 +28,7 @@ jobs:
       - run: npm --prefix apps/web ci
       - run: npm --prefix apps/web run build
         env:
-          VITE_API_URL: https://vaultzero-api.vsgchowdary970.workers.dev
+          VITE_API_URL: https://vaultzero-api.ganesh970-vault.workers.dev
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
