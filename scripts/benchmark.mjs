@@ -93,23 +93,32 @@ async function benchChunked4MB() {
   return { ms: med, mbps: sizeMB / (med / 1000), chunks: totalChunks };
 }
 
-async function benchArgon2id() {
+async function benchArgon2idProfile(memoryMB, iterations) {
   const salt = webcrypto.getRandomValues(new Uint8Array(16));
   const times = [];
-  for (let i = 0; i < 5; i++) {
+  for (let i = 0; i < 3; i++) {
     const t0 = performance.now();
     await argon2id({
       password: 'BenchmarkPassword!2026',
       salt,
       parallelism: 1,
-      iterations: 2,
-      memorySize: 16 * 1024,
+      iterations,
+      memorySize: memoryMB * 1024,
       hashLength: 32,
       outputType: 'binary',
     });
     times.push(performance.now() - t0);
   }
-  return median(times);
+  return { memoryMB, iterations, parallelism: 1, medianMs: Number(median(times).toFixed(2)) };
+}
+
+async function benchArgon2id() {
+  return [
+    await benchArgon2idProfile(16, 2),
+    await benchArgon2idProfile(32, 2),
+    await benchArgon2idProfile(64, 2),
+    await benchArgon2idProfile(64, 3),
+  ];
 }
 
 async function benchZip4MB() {

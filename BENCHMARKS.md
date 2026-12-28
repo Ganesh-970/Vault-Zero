@@ -14,7 +14,7 @@ All numbers below were **actually measured** by running `npm run benchmark` ([sc
 | **OS** | Windows `10.0.26300` (`x64`) |
 | **CPU** | AMD Ryzen 7 7435HS (16 logical cores) |
 | **RAM** | 15.8 GB |
-| **Methodology** | Median of 7 iterations per payload size (5 iterations for Argon2id & ZIP) |
+| **Methodology** | Median of 7 iterations per payload size (3 iterations per Argon2id profile, 5 for ZIP) |
 
 ---
 
@@ -24,17 +24,30 @@ All numbers below were **actually measured** by running `npm run benchmark` ([sc
 
 | Payload Size | AES-256-GCM Encrypt | AES-256-GCM Decrypt | SHA-256 Digest |
 |---|---|---|---|
-| **1 MB** | `1.04 ms` (**960 MB/s**) | `0.96 ms` (**1,040 MB/s**) | `1.09 ms` (**919 MB/s**) |
-| **4 MB** | `3.60 ms` (**1,111 MB/s**) | `3.55 ms` (**1,126 MB/s**) | `4.08 ms` (**980 MB/s**) |
-| **16 MB** | `16.44 ms` (**973 MB/s**) | `15.12 ms` (**1,058 MB/s**) | `17.12 ms` (**935 MB/s**) |
+| **1 MB** | `0.89 ms` (**1,118 MB/s**) | `1.01 ms` (**993 MB/s**) | `0.96 ms` (**1,046 MB/s**) |
+| **4 MB** | `3.48 ms` (**1,149 MB/s**) | `3.58 ms` (**1,116 MB/s**) | `3.78 ms` (**1,059 MB/s**) |
+| **16 MB** | `14.93 ms` (**1,072 MB/s**) | `14.70 ms` (**1,089 MB/s**) | `14.72 ms` (**1,087 MB/s**) |
 
-### 2. Chunked Roundtrip, KDF & ZIP
+### 2. Chunked Roundtrip & ZIP
 
 | Operation | Median Time | Measured Throughput | Notes |
 |---|---|---|---|
-| **4 MB Chunked Encrypt + Decrypt (8 × 512 KB parallel)** | `7.24 ms` | **552 MB/s** | Full roundtrip in memory (excludes network & IndexedDB I/O) |
-| **Argon2id (WASM, 16 MB RAM, 2 iters)** | `46.67 ms` | — | Used for Locked Safe & `.vzbackup` key derivation |
-| **`fflate` ZIP Packing (4 MB, level 1)** | `248.60 ms` | **16.1 MB/s** | Incompressible pseudo-random payload (real text/docs compress faster) |
+| **4 MB Chunked Encrypt + Decrypt (8 × 512 KB parallel)** | `7.23 ms` | **554 MB/s** | Full roundtrip in memory (excludes network & IndexedDB I/O) |
+| **`fflate` ZIP Packing (4 MB, level 1)** | `119.16 ms` | **33.6 MB/s** | Incompressible pseudo-random payload (real text/docs compress faster) |
+
+### 3. Argon2id Parameter Comparison (WASM, `hash-wasm`)
+
+| Memory | Iterations | Parallelism | Median Unlock Time (Desktop) | Relative Cost | Status |
+|---|---|---|---|---|---|
+| **16 MB** | **2** | 1 | **`33.21 ms`** | `1.0×` | **Current Vault-Zero Locked Safe** |
+| 32 MB | 2 | 1 | `67.99 ms` | `2.0×` | Candidate mobile/desktop balance |
+| 64 MB | 2 | 1 | `125.96 ms` | `3.8×` | Strong desktop profile |
+| 64 MB | 3 | 1 | `180.27 ms` | `5.4×` | Strong desktop / OWASP-aligned baseline |
+
+#### Why `16 MB / 2 iters` Today?
+- **Cross-device reliability:** Vault-Zero runs inside browser tabs, iOS Safari PWAs, and Android WebViews where WASM linear memory allocation of 64 MB can cause lag spikes or tab kills on older/budget phones.
+- **Responsive UX:** `33 ms` on desktop feels instantaneous while still enforcing memory-hard resistance compared to plain SHA-256.
+- **Trade-off & Roadmap:** On desktop-class hardware, `64 MB / 3 iters` (`180 ms`) offers substantially higher brute-force cost against GPU/ASIC attackers and remains fast to unlock. Storing per-Safe KDF parameters in `SafeMeta` will let Vault-Zero offer an optional higher-cost desktop profile in a future update without breaking existing Safes.
 
 ---
 

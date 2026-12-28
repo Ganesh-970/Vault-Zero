@@ -239,6 +239,9 @@ export const CloudsView: React.FC<CloudsViewProps> = ({
               <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
               Pre-audit notice: independent third-party security review is still pending. See <code>SECURITY_AUDIT_CHECKLIST.md</code>.
             </div>
+            <div className="text-[11px] text-[var(--fg-subtle)]">
+              Quota note: Reaching up to 42 GB requires linking your own eligible free-tier accounts across all 5 providers. Each provider's terms, verification steps (e.g., card on file for Cloudflare R2), egress policies, and file-size limits still apply.
+            </div>
           </div>
         )}
       </div>

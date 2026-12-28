@@ -6,6 +6,7 @@ import {
   getSyncEvents,
   getSyncSummaryStats,
   getUploadCheckpoint,
+  IntegrityError,
   recordProviderFailure,
   recordProviderSuccess,
   resetProviderHealth,
@@ -21,7 +22,7 @@ import {
   encryptAndUploadFile,
 } from '../cloudEngine';
 import { encryptBytes, generateDataKey, sha256Hex } from '../crypto';
-import { putChunk } from '../storage';
+import { putChunk, putHotCache } from '../storage';
 import type { FileItem } from '../../types';
 
 function makeFileItem(overrides: Partial<FileItem> = {}): FileItem {
@@ -207,5 +208,191 @@ describe('multi-cloud sync reliability engine', () => {
     expect(rBoth.extraCopy).toBeDefined();
     expect(rBoth.extraCopy!.name).toBe('report (conflict copy).pdf');
     expect(rBoth.extraCopy!.sha256).toBe(local.sha256);
+  });
+
+  it('recovers cleanly after expired OAuth token (401 -> token_expired -> re-authenticated healthy)', async () => {
+    const origFetch = globalThis.fetch;
+    try {
+      const clouds = createDefaultCloudAccounts().map((c) =>
+        c.provider === 'gdrive' ? { ...c, isRealConnection: true, accessToken: 'expired_tok' } : c
+      );
+      const key = await generateDataKey();
+      const payload = new TextEncoder().encode('resume-after-reauth');
+
+      // Step 1: Expired token returns HTTP 401 -> local vault keeps file safe & provider marked token_expired
+      globalThis.fetch = async () => new Response('Unauthorized', { status: 401 });
+      const item = await encryptAndUploadFile({
+        userId: 'u_reauth_test',
+        fileName: 'reauth.txt',
+        mimeType: 'text/plain',
+        bytes: payload,
+        folderId: null,
+        inSafe: false,
+        key,
+        cloudAccounts: clouds,
+        googleAccessToken: 'expired_tok',
+        retrySleep: async () => {},
+      });
+      expect(getProviderHealth('gdrive').status).toBe('token_expired');
+
+      // Step 2: User refreshes token -> upload succeeds and provider health resets to healthy
+      globalThis.fetch = async () => new Response(JSON.stringify({ id: 'drive_new_ok' }), { status: 200 });
+      const freshClouds = clouds.map((c) =>
+        c.provider === 'gdrive' ? { ...c, accessToken: 'fresh_tok' } : c
+      );
+      const item2 = await encryptAndUploadFile({
+        userId: 'u_reauth_test',
+        fileName: 'reauth2.txt',
+        mimeType: 'text/plain',
+        bytes: payload,
+        folderId: null,
+        inSafe: false,
+        key,
+        cloudAccounts: freshClouds,
+        googleAccessToken: 'fresh_tok',
+        retrySleep: async () => {},
+      });
+      expect(getProviderHealth('gdrive').status).toBe('healthy');
+      expect(item2.sha256).toBe(item.sha256);
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
+
+  it('handles duplicate uploads idempotently (identical SHA-256 detected, zero false conflict)', async () => {
+    const userId = 'u_dup_test';
+    const key = await generateDataKey();
+    const clouds = createDefaultCloudAccounts();
+    const bytes = new TextEncoder().encode('same-family-photo-bytes');
+
+    const up1 = await encryptAndUploadFile({
+      userId,
+      id: 'dup_file_1',
+      fileName: 'photo.jpg',
+      mimeType: 'image/jpeg',
+      bytes,
+      folderId: null,
+      inSafe: false,
+      key,
+      cloudAccounts: clouds,
+    });
+    const up2 = await encryptAndUploadFile({
+      userId,
+      id: 'dup_file_2',
+      fileName: 'photo_copy.jpg',
+      mimeType: 'image/jpeg',
+      bytes,
+      folderId: null,
+      inSafe: false,
+      key,
+      cloudAccounts: clouds,
+    });
+    // Matching SHA-256 enables zero-knowledge duplicate detection
+    expect(up1.sha256).toBe(up2.sha256);
+    // Re-uploading same fileId with identical content produces zero sync conflict
+    expect(detectFileConflict(up1, { ...up2, id: up1.id })).toBeNull();
+  });
+
+  it('detects simultaneous edits from multiple devices and preserves both versions', () => {
+    const deviceA = makeFileItem({
+      id: 'shared_notes',
+      name: 'notes.md',
+      sha256: 'aaaa'.repeat(16),
+      version: 1,
+      updatedAt: 5000,
+    });
+    const deviceB = makeFileItem({
+      id: 'shared_notes',
+      name: 'notes.md',
+      sha256: 'bbbb'.repeat(16),
+      version: 1,
+      updatedAt: 5002, // 2ms apart concurrent edit
+    });
+    const conflict = detectFileConflict(deviceA, deviceB);
+    expect(conflict).not.toBeNull();
+
+    const resolved = resolveFileConflict(conflict!, 'keep_both');
+    expect(resolved.primary.sha256).toBe(deviceB.sha256);
+    expect(resolved.extraCopy?.sha256).toBe(deviceA.sha256);
+    expect(resolved.extraCopy?.name).toBe('notes (conflict copy).md');
+  });
+
+  it('evicts corrupted hot cache entry, recovers from intact chunks, and rejects tampered manifest', async () => {
+    const userId = 'u_corrupt_cache';
+    const key = await generateDataKey();
+    const clouds = createDefaultCloudAccounts();
+    const bytes = new TextEncoder().encode('verified-clean-document-data');
+
+    const item = await encryptAndUploadFile({
+      userId,
+      fileName: 'clean.txt',
+      mimeType: 'text/plain',
+      bytes,
+      folderId: null,
+      inSafe: false,
+      key,
+      cloudAccounts: clouds,
+    });
+
+    // Corrupt ONLY the hot cache copy (intact encrypted chunks remain in IndexedDB)
+    const poisoned = new Uint8Array(bytes);
+    poisoned[0] ^= 0xff;
+    await putHotCache(userId, item.id, poisoned, item.mimeType);
+
+    // Download detects bad cached SHA-256, evicts cache, falls back to clean chunks, and returns verified bytes
+    const recovered = await downloadAndDecryptFile({ userId, item, key, bypassCache: false });
+    expect(recovered.integrityVerified).toBe(true);
+    expect(recovered.bytes).toEqual(bytes);
+    expect(getSyncEvents(10).some((e) => e.kind === 'integrity_fail')).toBe(true);
+
+    // Tampered manifest hash MUST throw IntegrityError
+    await expect(
+      downloadAndDecryptFile({
+        userId,
+        item: { ...item, sha256: 'f'.repeat(64) },
+        key,
+        bypassCache: true,
+      })
+    ).rejects.toThrow(IntegrityError);
+  });
+
+  it('survives complete remote provider outage (HTTP 503 x3 -> offline) via local encrypted vault', async () => {
+    const origFetch = globalThis.fetch;
+    try {
+      globalThis.fetch = async () => new Response('Service Unavailable', { status: 503 });
+      const clouds = createDefaultCloudAccounts().map((c) =>
+        c.provider === 'gdrive' ? { ...c, isRealConnection: true, accessToken: 'tok_live' } : c
+      );
+      const key = await generateDataKey();
+      const payload = new Uint8Array(DEFAULT_CHUNK_SIZE + 512).fill(7);
+
+      const item = await encryptAndUploadFile({
+        userId: 'u_outage_test',
+        fileName: 'outage_resilient.bin',
+        mimeType: 'application/octet-stream',
+        bytes: payload,
+        folderId: null,
+        inSafe: false,
+        key,
+        cloudAccounts: clouds,
+        googleAccessToken: 'tok_live',
+        retrySleep: async () => {},
+      });
+
+      const out = await downloadAndDecryptFile({
+        userId: 'u_outage_test',
+        item,
+        key,
+        bypassCache: true,
+        googleAccessToken: 'tok_live',
+        retrySleep: async () => {},
+      });
+      expect(out.integrityVerified).toBe(true);
+      expect(out.bytes).toEqual(payload);
+      // Multiple failed chunks push provider status to degraded or offline
+      expect(['degraded', 'offline']).toContain(getProviderHealth('gdrive').status);
+    } finally {
+      globalThis.fetch = origFetch;
+    }
   });
 });

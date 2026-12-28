@@ -245,7 +245,9 @@ export async function compressImageIfBeneficial(
 }
 
 export async function generateThumbnail(blob: Blob, mimeType: string): Promise<string | undefined> {
-  if (!mimeType.startsWith('image/')) return undefined;
+  if (!mimeType.startsWith('image/') || typeof Image === 'undefined' || typeof document === 'undefined') {
+    return undefined;
+  }
   return new Promise((resolve) => {
     const url = URL.createObjectURL(blob);
     const img = new Image();

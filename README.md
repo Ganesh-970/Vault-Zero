@@ -36,7 +36,9 @@
 
 ## Overview
 
-Vault-Zero pools **42 GB+** of free storage across **Google Drive (15 GB)**, **Cloudflare R2 (10 GB)**, **Backblaze B2 (10 GB)**, **OneDrive (5 GB)**, and **Dropbox (2 GB)** into a single workspace at **₹0 cost** — complete with an optional zero-knowledge **Locked Safe**, **VaultDrop P2P** LAN transfers, and customizable mobile auto-sync.
+Vault-Zero pools **up to 42 GB** of combined free-tier storage across **Google Drive (15 GB)**, **Cloudflare R2 (10 GB)**, **Backblaze B2 (10 GB)**, **OneDrive (5 GB)**, and **Dropbox (2 GB)** into a single workspace with **₹0 Vault-Zero subscription cost** — complete with an optional zero-knowledge **Locked Safe**, **VaultDrop P2P** LAN transfers, and customizable mobile auto-sync.
+
+> **Quota Clarification:** Reaching **42 GB** requires creating and linking your own eligible free-tier accounts across all five providers. Individual provider terms, regional availability, payment-card verification requirements (for example, Cloudflare R2 requires a card on file even for its free tier), egress rules, and per-file upload limits still apply and can change at each provider's discretion.
 
 ---
 
@@ -62,9 +64,9 @@ Every native app loads the verified live HTTPS build (`https://ganesh-970.github
 
 | Area | Details |
 | :--- | :--- |
-| **Unified Cloud Pool** | Single drive across Google Drive, Cloudflare R2, Backblaze B2, OneDrive, and Dropbox (**42 GB+** free). |
+| **Unified Cloud Pool** | Single drive across Google Drive, Cloudflare R2, Backblaze B2, OneDrive, and Dropbox (**up to 42 GB** with eligible free accounts; provider limits apply). |
 | **Locked Safe** | Optional zero-knowledge folder using **Argon2id (WASM) + AES-256-GCM**, client-side filename & byte encryption, auto-lock, and a **24-word recovery key**. |
-| **Measured Performance** | On-device `AES-256-GCM` measured at **~960–1,126 MB/s**, 4 MB chunked roundtrip at **552 MB/s**, and `Argon2id` at **46.7 ms** — see [BENCHMARKS.md](BENCHMARKS.md). |
+| **Measured Performance** | On-device `AES-256-GCM` measured at **~993–1,149 MB/s**, 4 MB chunked roundtrip at **554 MB/s**, and `Argon2id` profiles from **33.2 ms** (`16 MB/2`) to **180.3 ms** (`64 MB/3`) — see [BENCHMARKS.md](BENCHMARKS.md). |
 | **VaultDrop P2P** | Serverless **WebRTC** AirDrop-style transfers at full LAN speed — zero cloud quota used. |
 | **Mobile Auto-Sync** | Opt-in (default **OFF**). Filter by Photos, Videos (max MB), Documents, Other Files, Wi-Fi only, charging only, target cloud, or Safe routing. |
 | **Reliable Multi-Cloud Sync** | Automatic exponential backoff retries, resumable upload checkpoints, conflict detection/resolution, `401` token-expiry alerts, live provider health dashboard, and mandatory full-file `SHA-256` verification. |

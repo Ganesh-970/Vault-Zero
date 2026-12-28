@@ -18,6 +18,12 @@ Vault-Zero provides **two separate encryption modes** with distinct trust guaran
 
 > **Important Residual Risk (XSS / Full Origin Compromise):** If an attacker executes arbitrary JavaScript inside the exact same browser origin while a user is signed in, they can invoke `crypto.subtle.decrypt` using the active runtime key handle even though raw key bytes are non-extractable. Locked Safe reduces this window by wiping its key from RAM on lock/inactivity and refusing disk caching.
 
+### Why Argon2id `16 MB / 2 iters` (and Trade-offs)
+We benchmarked stronger Argon2id profiles in [BENCHMARKS.md](BENCHMARKS.md) (`16 MB/2`: **33.2 ms**, `32 MB/2`: **68.0 ms**, `64 MB/2`: **126.0 ms**, `64 MB/3`: **180.3 ms** on Ryzen 7). `16 MB / 2 iters` was chosen as the default so unlocks stay responsive and avoid WASM memory kills in mobile Safari/Android WebViews. For desktop-only high-value threats, a stronger profile (`64 MB / 3 iters`) increases brute-force cost by ~5.4× and is tracked as an opt-in future hardening upgrade.
+
+### Independent Security Audit Milestone
+Vault-Zero **will not** remove the Pre-Audit notice until an independent third-party security researcher or firm reviews the items in [SECURITY_AUDIT_CHECKLIST.md](SECURITY_AUDIT_CHECKLIST.md) — covering auth/sessions, multi-tenant D1 authorization, key management, crypto parameters, and WebView/XSS hardening.
+
 ## Additional Implemented Controls
 - **File Integrity Verification:** Every uploaded file records a `SHA-256` checksum; every download (cold and cached) verifies the reconstructed full-file `SHA-256` digest and rejects mismatches via `IntegrityError` (`cloudEngine.ts`).
 - **Authenticated Chunk Encryption:** `AES-256-GCM` with 512 KB parallel chunking, unique 96-bit random IVs, optional AAD binding, and GCM authentication tag verification.
