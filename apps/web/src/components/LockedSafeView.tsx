@@ -217,7 +217,7 @@ export const LockedSafeGate: React.FC<LockedSafeGateProps> = ({
             </div>
             <h2 className="text-[20px] font-semibold tracking-tight">Activate Locked Safe</h2>
             <p className="text-[13px] text-[var(--fg-muted)] mt-1.5 leading-relaxed">
-              Your normal files open instantly with Google Sign-In. Put extra-private IDs,
+              Your normal files open smoothly with your email account. Put extra-private IDs,
               documents, and photos here — locked with <strong>only your password</strong>.
             </p>
           </div>

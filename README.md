@@ -61,7 +61,7 @@ Grab the latest installers directly from [**GitHub Releases**](https://github.co
 | Feature | What It Does |
 |---|---|
 | **☁️ Unified Free Cloud Pool (42 GB+)** | Merges **Google Drive (15 GB)** + **Cloudflare R2 (10 GB)** + **Backblaze B2 (10 GB)** + **OneDrive (5 GB)** + **Dropbox (2 GB)** into one seamless drive — **₹0 hosting cost**. |
-| **🔐 Best-of-Both Security** | Easy **Google Sign-In** for everyday files **plus** an optional **Locked Safe** protected by **Argon2id (WASM) + AES-256-GCM** and a **24-word Recovery Key**. Filenames & file bytes are encrypted before upload; Safe auto-locks on inactivity. |
+| **🔐 Best-of-Both Security** | Easy **Email + 4-Digit OTP + Password** login (optional free EmailJS delivery) **plus** an optional **Locked Safe** protected by **Argon2id (WASM) + AES-256-GCM** and a **24-word Recovery Key**. Filenames & file bytes are encrypted before upload; Safe auto-locks on inactivity. |
 | **⚡ Shockingly Fast Speed** | Parallel 512 KB chunk uploads/downloads + **L1 RAM / L2 IndexedDB instant cache** (`< 1 ms` repeat opens, `SHA-256` verified). Built-in live Speed Benchmark! |
 | **📱 Mobile Auto-Sync (Default OFF)** | On Android & iOS, toggle Auto-Sync **ON** only if you want it. Customize **Photos, Videos (max MB cap), Documents, Other Files**, Wi-Fi only, charging only, target cloud, and optional Locked Safe routing. |
 | **📡 VaultDrop P2P** | Serverless **WebRTC** AirDrop-style file transfer between Mac, Windows, Android & iOS at full LAN speed — **zero cloud quota used**. |
@@ -96,7 +96,7 @@ npm run install:web
 npm run dev
 ```
 
-Open `http://localhost:5173` and click **Continue with Google** (works immediately in an encrypted local sandbox, or plug in a free Google Cloud OAuth Client ID for live Google Drive sync).
+Open `http://localhost:5173`, enter your email, verify the **4-digit OTP**, and set your password (optional free EmailJS keys can be added inside **Email setup** to send real inbox OTP emails for ₹0).
 
 ---
 

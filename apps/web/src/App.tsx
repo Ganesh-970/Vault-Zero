@@ -156,45 +156,7 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Google OAuth redirect handler
-  useEffect(() => {
-    const hash = window.location.hash;
-    if (hash && hash.includes('access_token=')) {
-      const params = new URLSearchParams(hash.slice(1));
-      const accessToken = params.get('access_token');
-      const clientId = localStorage.getItem('vz_google_client_id') || undefined;
-      if (accessToken) {
-        fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
-          headers: { Authorization: `Bearer ${accessToken}` },
-        })
-          .then((r) => r.json())
-          .then((profile: { sub: string; name?: string; email?: string }) => {
-            const name = profile.name || 'Google User';
-            const email = profile.email || 'google@user.com';
-            const initials = name.split(' ').slice(0, 2).map((s) => s[0]).join('').toUpperCase();
-            setUser({
-              id: profile.sub,
-              name,
-              email,
-              avatarInitials: initials,
-              mode: 'google_oauth',
-              googleClientId: clientId,
-              googleAccessToken: accessToken,
-              signedInAt: Date.now(),
-            });
-            setCloudAccounts((prev) =>
-              prev.map((c) =>
-                c.provider === 'gdrive'
-                  ? { ...c, emailOrBucket: email, connected: true, isRealConnection: true }
-                  : c
-              )
-            );
-            window.history.replaceState(null, '', window.location.pathname);
-          })
-          .catch(() => {});
-      }
-    }
-  }, []);
+  // (Email + 4-digit OTP auth replaces Google Sign-In cleanly)
 
   // Persist local state
   useEffect(() => {

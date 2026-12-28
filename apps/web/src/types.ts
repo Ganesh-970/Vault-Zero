@@ -21,7 +21,7 @@ export interface UserProfile {
   name: string;
   email: string;
   avatarInitials: string;
-  mode: 'demo' | 'google_oauth';
+  mode: 'email_otp' | 'demo';
   googleClientId?: string;
   googleAccessToken?: string;
   signedInAt: number;
