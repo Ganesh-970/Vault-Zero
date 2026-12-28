@@ -28,6 +28,7 @@ import {
 } from './lib/cloudAdapters';
 import { clearAllL1Cache, clearSafeFromL1, deleteFileChunks } from './lib/storage';
 import { loadUserVault, saveUserVault } from './lib/userDb';
+import { apiLogout } from './lib/apiClient';
 import { downloadFilesAsZip } from './lib/zip';
 import { formatBytes, triggerBrowserDownload } from './lib/utils';
 
@@ -154,6 +155,10 @@ export function App() {
   const [booting, setBooting] = useState(false);
 
   const quickUploadRef = useRef<HTMLInputElement>(null);
+  const activeUserIdRef = useRef<string | null>(user?.id || null);
+  useEffect(() => {
+    activeUserIdRef.current = user?.id || null;
+  }, [user?.id]);
 
   useEffect(() => {
     purgeLegacySharedData();
@@ -313,6 +318,7 @@ export function App() {
   };
 
   const handleSignOut = () => {
+    apiLogout().catch(() => {});
     clearAllL1Cache();
     setLoadedForUserId(null);
     setSafeKey(null);
@@ -407,6 +413,7 @@ export function App() {
 
   const handleUploadFiles = async (fileList: FileList | File[], forceInSafe = false) => {
     if (!user) return;
+    const uploadOwnerId = user.id;
     const inSafe = forceInSafe || nav === 'safe';
     const key = inSafe ? safeKey : standardKey;
     if (!key) {
@@ -470,11 +477,13 @@ export function App() {
         compressQuality: settings.compressQuality,
         onProgress: upsertJob,
       });
+      if (activeUserIdRef.current !== uploadOwnerId) return;
       if (uploaded.compressedFromBytes) {
         savedByCompression += uploaded.compressedFromBytes - uploaded.sizeBytes;
       }
       setFiles((prev) => [uploaded, ...prev]);
     }
+    if (activeUserIdRef.current !== uploadOwnerId) return;
     if (createdFolders.length > 0) setFolders((prev) => [...createdFolders, ...prev]);
     flash(
       `Encrypted ${list.length} file${list.length > 1 ? 's' : ''}${
@@ -580,12 +589,14 @@ export function App() {
       onProgress: upsertJob,
     });
     await deleteFileChunks(user.id, file.id, file.chunkCount);
+    if (activeUserIdRef.current !== user.id) return;
     setFiles((prev) => [reEncrypted, ...prev.filter((f) => f.id !== file.id)]);
     flash(`Moved “${file.name}” into Locked Safe`);
   };
 
   const handleSafeUnlocked = async (masterKey: CryptoKey) => {
     setSafeKey(masterKey);
+    const ownerId = user?.id || null;
     const decrypted = await Promise.all(
       files.map(async (f) => {
         if (!f.inSafe || !f.encryptedNameHex || !f.encryptedNameIv) return f;
@@ -597,6 +608,7 @@ export function App() {
         }
       })
     );
+    if (activeUserIdRef.current !== ownerId) return;
     setFiles(decrypted);
   };
 
@@ -667,6 +679,7 @@ export function App() {
       redundancy: settings.redundancyEnabled,
       onProgress: upsertJob,
     });
+    if (activeUserIdRef.current !== user.id) return;
     setFiles((prev) => [uploaded, ...prev]);
     setSyncLog((prev) => [
       {

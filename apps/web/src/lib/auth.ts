@@ -5,6 +5,7 @@
 // to its own completely isolated vault database record & unique AES-256-GCM key.
 
 import { bufToHex, randomBytes, sha256Hex } from './crypto';
+import { apiLogin, apiRegister, getApiBaseUrl } from './apiClient';
 import type { UserProfile } from '../types';
 
 export interface StoredAccount {
@@ -62,6 +63,9 @@ export async function createAccount(
   email: string,
   password: string
 ): Promise<UserProfile> {
+  if (getApiBaseUrl()) {
+    return apiRegister(fullName.trim(), normalizeEmail(email), password);
+  }
   const norm = normalizeEmail(email);
   const cleanName = fullName.trim();
   const accounts = loadAccounts();
@@ -95,6 +99,13 @@ export async function verifyAccountPassword(
   email: string,
   password: string
 ): Promise<UserProfile | null> {
+  if (getApiBaseUrl()) {
+    try {
+      return await apiLogin(normalizeEmail(email), password);
+    } catch {
+      return null;
+    }
+  }
   const acc = findAccountByEmail(email);
   if (!acc) return null;
   const candidate = await sha256Hex(`${acc.saltHex}:${password}`);

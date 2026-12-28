@@ -1,0 +1,17 @@
+{
+  "name": "@vaultzero/api",
+  "private": true,
+  "version": "2.0.0",
+  "description": "Cloudflare Workers + D1 multi-user API for Vault-Zero (strict owner_id isolation, ₹0 free tier, never sleeps).",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "db:init:local": "wrangler d1 execute vaultzero-db --local --file=./schema.sql",
+    "db:init:remote": "wrangler d1 execute vaultzero-db --remote --file=./schema.sql"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20250101.0",
+    "typescript": "^5.7.2",
+    "wrangler": "^3.105.0"
+  }
+}

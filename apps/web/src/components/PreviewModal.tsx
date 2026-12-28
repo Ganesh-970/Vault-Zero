@@ -111,7 +111,7 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
       });
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [file?.id]);
+  }, [file?.id, userId]);
 
   if (!file) return null;
 

@@ -83,14 +83,14 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onSignIn }) => {
     try {
       const existing = findAccountByEmail(norm);
       if (tab === 'login') {
-        if (!existing) {
-          setError('No account found for this email yet.');
-          setSuggestSignup(true);
-          return;
-        }
         const verified = await verifyAccountPassword(norm, password);
         if (!verified) {
-          setError('Incorrect password. Please try again.');
+          if (!existing) {
+            setError('No account found for this email yet (or wrong password).');
+            setSuggestSignup(true);
+          } else {
+            setError('Incorrect password. Please try again.');
+          }
           return;
         }
         onSignIn(verified);
@@ -99,16 +99,16 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onSignIn }) => {
           setError('Please enter your full name.');
           return;
         }
-        if (existing) {
-          setError('An account with this email already exists. Switch to Sign In.');
-          return;
-        }
         if (password !== confirmPassword) {
           setError('Passwords do not match.');
           return;
         }
-        const user = await createAccount(fullName, norm, password);
-        onSignIn(user);
+        try {
+          const user = await createAccount(fullName, norm, password);
+          onSignIn(user);
+        } catch (err) {
+          setError(err instanceof Error ? err.message : 'Could not create account.');
+        }
       }
     } finally {
       setBusy(false);

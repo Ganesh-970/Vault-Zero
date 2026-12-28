@@ -1,4 +1,4 @@
-const CACHE_NAME = 'vaultzero-shell-v4';
+const CACHE_NAME = 'vaultzero-shell-v5';
 const SHELL_ASSETS = ['./', './index.html', './manifest.json', './icon.svg'];
 
 self.addEventListener('install', (event) => {
