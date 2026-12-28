@@ -88,6 +88,10 @@ export async function apiDeleteFile(fileId: string): Promise<void> {
   await apiFetch(`/api/vault/files/${encodeURIComponent(fileId)}`, { method: 'DELETE' });
 }
 
+export async function apiPutSafeMeta(meta: SafeMeta): Promise<void> {
+  await apiFetch('/api/vault/safe-meta', { method: 'PUT', body: JSON.stringify(meta) });
+}
+
 export async function apiPutChunk(fileId: string, index: number, cipher: Uint8Array): Promise<void> {
   const base = getApiBaseUrl();
   const token = getSessionToken();

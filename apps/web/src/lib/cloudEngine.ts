@@ -32,6 +32,7 @@ import {
   uploadChunkToOneDrive,
   uploadChunkToS3Endpoint,
 } from './cloudAdapters';
+import { apiGetChunk, apiPutChunk, getApiBaseUrl, getSessionToken } from './apiClient';
 
 export const DEFAULT_CHUNK_SIZE = 512 * 1024;
 export const PROVIDER_META: Record<
@@ -444,6 +445,9 @@ export async function encryptAndUploadFile(params: {
         }
 
         await putChunk(userId, fileId, idx, cipher);
+        if (getApiBaseUrl() && getSessionToken()) {
+          await apiPutChunk(fileId, idx, cipher).catch(() => {});
+        }
 
         chunkRefs[idx] = {
           index: idx,
@@ -597,6 +601,9 @@ export async function downloadAndDecryptFile(params: {
             }
           }
         }
+      }
+      if (!cipher && getApiBaseUrl() && getSessionToken()) {
+        cipher = await apiGetChunk(item.id, chunkRef.index).catch(() => null);
       }
       if (!cipher) cipher = await getChunk(userId, item.id, chunkRef.index);
       if (!cipher) throw new Error(`Missing encrypted chunk #${chunkRef.index}`);

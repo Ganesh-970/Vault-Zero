@@ -2,15 +2,10 @@ name = "vaultzero-api"
 main = "src/index.ts"
 compatibility_date = "2026-01-01"
 
-# Create your free D1 database (NO credit card, NEVER sleeps!):
-#   npx wrangler d1 create vaultzero-db
-# Then paste the returned database_id below:
+[vars]
+ALLOWED_ORIGINS = "https://ganesh-970.github.io,http://localhost:5173,http://localhost:4173,http://tauri.localhost"
+
 [[d1_databases]]
 binding = "DB"
 database_name = "vaultzero-db"
-database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
-
-# Optional: Uncomment if you later enable Cloudflare R2 (10 GB free/mo, ₹0 egress)
-# [[r2_buckets]]
-# binding = "VAULT_R2"
-# bucket_name = "vaultzero-blobs"
+database_id = "c1fc6030-ae22-4af1-8aea-de709b34862c"

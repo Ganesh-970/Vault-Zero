@@ -28,7 +28,17 @@ import {
 } from './lib/cloudAdapters';
 import { clearAllL1Cache, clearSafeFromL1, deleteFileChunks } from './lib/storage';
 import { loadUserVault, saveUserVault } from './lib/userDb';
-import { apiLogout } from './lib/apiClient';
+import {
+  apiDeleteFile,
+  apiDeleteFolder,
+  apiFetchVaultSnapshot,
+  apiLogout,
+  apiPutSafeMeta,
+  apiUpsertFile,
+  apiUpsertFolder,
+  getApiBaseUrl,
+  getSessionToken,
+} from './lib/apiClient';
 import { downloadFilesAsZip } from './lib/zip';
 import { formatBytes, triggerBrowserDownload } from './lib/utils';
 
@@ -216,11 +226,31 @@ export function App() {
     setNav('drive');
 
     (async () => {
-      const [key, vault] = await Promise.all([
+      const remoteMode = Boolean(getApiBaseUrl() && getSessionToken());
+      const [key, localVault, remoteVault] = await Promise.all([
         getOrCreateStandardKey(uid),
         loadUserVault(uid),
+        remoteMode ? apiFetchVaultSnapshot().catch(() => null) : Promise.resolve(null),
       ]);
       if (cancelled) return;
+
+      const vault = remoteVault
+        ? {
+            ...(localVault || {}),
+            userId: uid,
+            files: remoteVault.files,
+            folders: remoteVault.folders,
+            safeMeta: remoteVault.safeMeta,
+            cloudAccounts: localVault?.cloudAccounts?.length ? localVault.cloudAccounts : createDefaultCloudAccounts(uEmail),
+            shares: localVault?.shares || [],
+            autoSync: localVault?.autoSync || DEFAULT_AUTO_SYNC,
+            syncLog: localVault?.syncLog || [],
+            settings: localVault?.settings || DEFAULT_SETTINGS,
+            devices: localVault?.devices?.length ? localVault.devices : defaultDevices(),
+            lastIndexSyncAt: Date.now(),
+            updatedAt: Date.now(),
+          }
+        : localVault;
 
       setStandardKey(key);
       if (vault) {
@@ -482,9 +512,15 @@ export function App() {
         savedByCompression += uploaded.compressedFromBytes - uploaded.sizeBytes;
       }
       setFiles((prev) => [uploaded, ...prev]);
+      if (getApiBaseUrl() && getSessionToken()) apiUpsertFile(uploaded).catch(() => {});
     }
     if (activeUserIdRef.current !== uploadOwnerId) return;
-    if (createdFolders.length > 0) setFolders((prev) => [...createdFolders, ...prev]);
+    if (createdFolders.length > 0) {
+      setFolders((prev) => [...createdFolders, ...prev]);
+      if (getApiBaseUrl() && getSessionToken()) {
+        for (const cf of createdFolders) apiUpsertFolder(cf).catch(() => {});
+      }
+    }
     flash(
       `Encrypted ${list.length} file${list.length > 1 ? 's' : ''}${
         savedByCompression > 0 ? ` · saved ${formatBytes(savedByCompression)}` : ''
@@ -556,9 +592,13 @@ export function App() {
   };
 
   const handleTrashWithUndo = (file: FileItem) => {
-    setFiles((prev) => prev.map((item) => (item.id === file.id ? { ...item, trashed: true, trashedAt: Date.now() } : item)));
+    const updated = { ...file, trashed: true, trashedAt: Date.now() };
+    setFiles((prev) => prev.map((item) => (item.id === file.id ? updated : item)));
+    if (getApiBaseUrl() && getSessionToken()) apiUpsertFile(updated).catch(() => {});
     flash(`Moved “${file.name}” to Trash`, () => {
-      setFiles((prev) => prev.map((item) => (item.id === file.id ? { ...item, trashed: false } : item)));
+      const restored = { ...file, trashed: false };
+      setFiles((prev) => prev.map((item) => (item.id === file.id ? restored : item)));
+      if (getApiBaseUrl() && getSessionToken()) apiUpsertFile(restored).catch(() => {});
     });
   };
 
@@ -681,6 +721,7 @@ export function App() {
     });
     if (activeUserIdRef.current !== user.id) return;
     setFiles((prev) => [uploaded, ...prev]);
+    if (getApiBaseUrl() && getSessionToken()) apiUpsertFile(uploaded).catch(() => {});
     setSyncLog((prev) => [
       {
         id: uploaded.id,
@@ -935,9 +976,18 @@ export function App() {
           ) : nav === 'safe' && !safeKey ? (
             <LockedSafeGate
               safeMeta={safeMeta}
-              onSafeConfigured={(meta, masterKey) => { setSafeMeta(meta); setSafeKey(masterKey); flash('Locked Safe created with Argon2id + 24-word key'); }}
+              onSafeConfigured={(meta, masterKey) => {
+                setSafeMeta(meta);
+                setSafeKey(masterKey);
+                if (getApiBaseUrl() && getSessionToken()) apiPutSafeMeta(meta).catch(() => {});
+                flash('Locked Safe created with Argon2id + 24-word key');
+              }}
               onSafeUnlocked={handleSafeUnlocked}
-              onMetaUpdated={(meta) => { setSafeMeta(meta); flash('Vault Password updated'); }}
+              onMetaUpdated={(meta) => {
+                setSafeMeta(meta);
+                if (getApiBaseUrl() && getSessionToken()) apiPutSafeMeta(meta).catch(() => {});
+                flash('Vault Password updated');
+              }}
             />
           ) : (
             <FileBrowser
@@ -964,8 +1014,14 @@ export function App() {
               onTrash={handleTrashWithUndo}
               onBulkTrash={handleBulkTrash}
               onRestore={(f) => { setFiles((prev) => prev.map((item) => (item.id === f.id ? { ...item, trashed: false } : item))); flash(`Restored “${f.name}”`); }}
-              onDeletePermanent={async (f) => { await deleteFileChunks(user.id, f.id, f.chunkCount); setFiles((prev) => prev.filter((item) => item.id !== f.id)); flash(`Permanently deleted “${f.name}”`); }}
+              onDeletePermanent={async (f) => {
+                await deleteFileChunks(user.id, f.id, f.chunkCount);
+                if (getApiBaseUrl() && getSessionToken()) apiDeleteFile(f.id).catch(() => {});
+                setFiles((prev) => prev.filter((item) => item.id !== f.id));
+                flash(`Permanently deleted “${f.name}”`);
+              }}
               onDeleteFolder={(folder) => {
+                if (getApiBaseUrl() && getSessionToken()) apiDeleteFolder(folder.id).catch(() => {});
                 setFolders((prev) => prev.filter((fl) => fl.id !== folder.id));
                 setFiles((prev) => prev.map((item) => (item.folderId === folder.id ? { ...item, folderId: folder.parentId } : item)));
                 flash(`Deleted folder “${folder.name}”`);
@@ -1007,7 +1063,9 @@ export function App() {
         open={newFolderOpen}
         onClose={() => setNewFolderOpen(false)}
         onCreate={(name) => {
-          setFolders((prev) => [{ id: `fld_${crypto.randomUUID().slice(0, 8)}`, name, parentId: currentFolderId, inSafe: nav === 'safe', createdAt: Date.now() }, ...prev]);
+          const nf: FolderItem = { id: `fld_${crypto.randomUUID().slice(0, 8)}`, name, parentId: currentFolderId, inSafe: nav === 'safe', createdAt: Date.now() };
+          setFolders((prev) => [nf, ...prev]);
+          if (getApiBaseUrl() && getSessionToken()) apiUpsertFolder(nf).catch(() => {});
           flash(`Created folder “${name}”`);
         }}
       />
