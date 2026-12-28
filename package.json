@@ -6,6 +6,9 @@
   "scripts": {
     "dev": "npm --prefix apps/web run dev",
     "build": "npm --prefix apps/web run build",
+    "typecheck": "npm --prefix apps/web run typecheck",
+    "test": "npm --prefix apps/web run test",
+    "benchmark": "node scripts/benchmark.mjs",
     "preview": "npm --prefix apps/web run preview",
     "install:web": "npm --prefix apps/web install",
     "mobile": "npm --prefix apps/mobile start"

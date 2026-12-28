@@ -1,0 +1,48 @@
+name: CI — Build, Tests, Benchmarks & Security Audit
+
+on:
+  push:
+    branches: ['main']
+  pull_request:
+    branches: ['main']
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Typecheck, Test, Audit & Benchmark
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install web dependencies
+        run: npm --prefix apps/web ci
+
+      - name: Typecheck web app
+        run: npm --prefix apps/web run typecheck
+
+      - name: Run unit, integration, failure-recovery & API isolation tests
+        run: npm --prefix apps/web run test
+
+      - name: Build production web bundle
+        run: npm --prefix apps/web run build
+        env:
+          VITE_API_URL: https://vaultzero-api.ganesh970-vault.workers.dev
+
+      - name: Run real crypto & chunking benchmarks
+        run: npm run benchmark
+
+      - name: Audit web dependencies for vulnerabilities (high/critical)
+        run: npm --prefix apps/web audit --audit-level=high
+
+      - name: Hygiene check (ensure no wrangler cache or obvious secrets committed)
+        run: |
+          if git ls-files | grep -E '\.wrangler/|\.env\.local$|\.pem$|\.key$'; then
+            echo "Disallowed cache or secret file tracked in git!"
+            exit 1
+          fi
+          echo "Repository hygiene check passed."

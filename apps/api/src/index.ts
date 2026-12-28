@@ -71,7 +71,7 @@ async function hashPassword(password: string, saltHex: string): Promise<string> 
     ['deriveBits']
   );
   const bits = await crypto.subtle.deriveBits(
-    { name: 'PBKDF2', salt: hexToBuf(saltHex), iterations: PBKDF2_ITERS, hash: 'SHA-256' },
+    { name: 'PBKDF2', salt: hexToBuf(saltHex) as BufferSource, iterations: PBKDF2_ITERS, hash: 'SHA-256' },
     baseKey,
     256
   );

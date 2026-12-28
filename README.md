@@ -9,8 +9,14 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/Ganesh-970/Vault-Zero/actions/workflows/ci.yml">
+    <img src="https://img.shields.io/github/actions/workflow/status/Ganesh-970/Vault-Zero/ci.yml?branch=main&style=flat-square&labelColor=07090c&label=CI" alt="CI" />
+  </a>
   <a href="https://github.com/Ganesh-970/Vault-Zero/releases/latest">
     <img src="https://img.shields.io/badge/release-v2.0.0-10b981?style=flat-square&labelColor=07090c" alt="Release v2.0.0" />
+  </a>
+  <a href="SECURITY_AUDIT_CHECKLIST.md">
+    <img src="https://img.shields.io/badge/audit-pre--audit-f59e0b?style=flat-square&labelColor=07090c" alt="Pre-Audit" />
   </a>
   <img src="https://img.shields.io/badge/encryption-Argon2id%20%C2%B7%20AES--256--GCM-818cf8?style=flat-square&labelColor=07090c" alt="Encryption" />
   <a href="LICENSE">
@@ -23,7 +29,7 @@
 </p>
 
 <p align="center">
-  <sub>20-second overview &nbsp;·&nbsp; <a href="assets/demo.mp4">Watch HD MP4</a> &nbsp;·&nbsp; <a href="https://ganesh-970.github.io/Vault-Zero/">Open Live App</a> &nbsp;·&nbsp; <a href="https://github.com/Ganesh-970/Vault-Zero/releases/latest">Releases</a></sub>
+  <sub>20-second overview &nbsp;·&nbsp; <a href="assets/demo.mp4">Watch HD MP4</a> &nbsp;·&nbsp; <a href="https://ganesh-970.github.io/Vault-Zero/">Open Live App</a> &nbsp;·&nbsp; <a href="THREAT_MODEL.md">Threat Model</a> &nbsp;·&nbsp; <a href="BENCHMARKS.md">Benchmarks</a> &nbsp;·&nbsp; <a href="https://github.com/Ganesh-970/Vault-Zero/releases/latest">Releases</a></sub>
 </p>
 
 ---
@@ -58,7 +64,7 @@ Every native app loads the verified live HTTPS build (`https://ganesh-970.github
 | :--- | :--- |
 | **Unified Cloud Pool** | Single drive across Google Drive, Cloudflare R2, Backblaze B2, OneDrive, and Dropbox (**42 GB+** free). |
 | **Locked Safe** | Optional zero-knowledge folder using **Argon2id (WASM) + AES-256-GCM**, client-side filename & byte encryption, auto-lock, and a **24-word recovery key**. |
-| **Fast Streaming** | Parallel **512 KB** chunk uploads + **L1 RAM / L2 IndexedDB** cache with **SHA-256** integrity verification and built-in speed benchmark. |
+| **Measured Performance** | On-device `AES-256-GCM` measured at **~960–1,126 MB/s**, 4 MB chunked roundtrip at **552 MB/s**, and `Argon2id` at **46.7 ms** — see [BENCHMARKS.md](BENCHMARKS.md). |
 | **VaultDrop P2P** | Serverless **WebRTC** AirDrop-style transfers at full LAN speed — zero cloud quota used. |
 | **Mobile Auto-Sync** | Opt-in (default **OFF**). Filter by Photos, Videos (max MB), Documents, Other Files, Wi-Fi only, charging only, target cloud, or Safe routing. |
 | **Storage Utilities** | SHA-256 **Duplicate Finder**, opt-in **WebP Compressor**, **2-Copy Redundancy**, **Folder → ZIP**, nested uploads, and encrypted **`.vzbackup`** snapshots. |
@@ -67,7 +73,7 @@ Every native app loads the verified live HTTPS build (`https://ganesh-970.github
 
 ---
 
-## Quick Start
+## Quick Start & Verification
 
 ```bash
 git clone https://github.com/Ganesh-970/Vault-Zero.git
@@ -78,6 +84,13 @@ npm run dev
 
 Open `http://localhost:5173` and create your account to get started.
 
+```bash
+npm run typecheck   # TypeScript verification
+npm run test        # Unit, integration, failure-recovery & API isolation tests
+npm run benchmark   # Real WebCrypto / Argon2id / ZIP benchmarks
+npm run build       # Production Vite bundle
+```
+
 ---
 
 ## Project Layout
@@ -85,18 +98,24 @@ Open `http://localhost:5173` and create your account to get started.
 ```text
 Vault-Zero/
 ├── apps/
-│   ├── web/        # React + Vite + TypeScript + Tailwind v4 + PWA
+│   ├── web/        # React + Vite + TypeScript + Tailwind v4 + PWA + Vitest suite
 │   ├── desktop/    # Tauri v2 shell (Windows, macOS, Linux)
 │   ├── mobile/     # Expo React Native shell (Android .apk + Auto-Sync)
 │   └── api/        # Cloudflare Worker API & D1 schema
 ├── assets/         # Icon, banner & 20s demo media (demo.gif / demo.mp4)
-└── .github/        # FUNDING.yml & automated Pages / Release workflows
+├── scripts/        # Reproducible benchmark runner (benchmark.mjs)
+└── .github/        # FUNDING.yml & CI / Pages / Release workflows
 ```
 
 ---
 
-## Support, Security & License
+## Security, Support & License
 
+> **Pre-Audit Notice:** Vault-Zero includes automated unit, integration, failure-recovery, and API isolation tests plus CI dependency checks, **but has not yet undergone an independent third-party security audit.** Do not claim production-grade security until external review is complete.
+
+- **Threat Model:** [THREAT_MODEL.md](THREAT_MODEL.md) — what IS and IS NOT protected.
+- **Audit Scope:** [SECURITY_AUDIT_CHECKLIST.md](SECURITY_AUDIT_CHECKLIST.md) — external pentest checklist & status.
+- **Benchmarks:** [BENCHMARKS.md](BENCHMARKS.md) — real measured throughput & methodology.
+- **Disclosure:** [SECURITY.md](SECURITY.md) — cryptographic architecture and responsible reporting.
 - **Sponsors:** Open source and built on a ₹0 budget — [sponsor on GitHub](https://github.com/sponsors/Ganesh-970) to help fund Google Play (\$25), Apple Developer (\$99/yr), and code-signing certificates.
-- **Security:** See [SECURITY.md](SECURITY.md) for cryptographic architecture and responsible disclosure.
 - **License:** [MIT](LICENSE) © 2026 [@Ganesh-970](https://github.com/Ganesh-970).

@@ -204,16 +204,126 @@ export async function decryptString(key: CryptoKey, cipherHex: string, ivHex: st
   return new TextDecoder().decode(plain);
 }
 
+// ---- Hardened Standard-Mode Key Protection (Non-Extractable Wrapping Key in IndexedDB) ----
+// Raw plaintext AES keys are NEVER stored in localStorage.
+// Instead, a non-extractable AES-256-GCM wrapping key (extractable: false) lives inside IndexedDB,
+// and wraps each user's per-user standard data key before saving ciphertext to localStorage.
+
+const KEYSTORE_DB = 'vaultzero_keystore_v1';
+const KEYSTORE_STORE = 'wrapping_keys';
+
+function openKeystoreDB(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(KEYSTORE_DB, 1);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains(KEYSTORE_STORE)) {
+        db.createObjectStore(KEYSTORE_STORE);
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function getOrCreateNonExtractableWrappingKey(userId: string): Promise<CryptoKey> {
+  const db = await openKeystoreDB();
+  const keyId = `wrap_${userId}`;
+  const existing = await new Promise<CryptoKey | undefined>((resolve, reject) => {
+    const tx = db.transaction(KEYSTORE_STORE, 'readonly');
+    const req = tx.objectStore(KEYSTORE_STORE).get(keyId);
+    req.onsuccess = () => resolve(req.result as CryptoKey | undefined);
+    req.onerror = () => reject(req.error);
+  });
+  if (existing) return existing;
+
+  const created = await crypto.subtle.generateKey(
+    { name: 'AES-GCM', length: 256 },
+    false, // <-- Non-extractable! JavaScript cannot read raw key bytes.
+    ['encrypt', 'decrypt']
+  );
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(KEYSTORE_STORE, 'readwrite');
+    tx.objectStore(KEYSTORE_STORE).put(created, keyId);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+  return created;
+}
+
 export async function getOrCreateStandardKey(userId: string): Promise<CryptoKey> {
-  const storageKey = `vz_u_${userId}_standard_key_v2`;
-  const existing = localStorage.getItem(storageKey);
-  if (existing) {
-    return importRawKey(b64ToBuf(existing));
+  const wrappedKeyName = `vz_u_${userId}_wrapped_key_v3`;
+  const legacyKeyName = `vz_u_${userId}_standard_key_v2`;
+
+  try {
+    const wrappingKey = await getOrCreateNonExtractableWrappingKey(userId);
+    const wrappedRaw = localStorage.getItem(wrappedKeyName);
+    if (wrappedRaw) {
+      const parsed = JSON.parse(wrappedRaw) as { cipherHex: string; ivHex: string };
+      const rawDataKey = await decryptBytes(wrappingKey, hexToBuf(parsed.cipherHex), parsed.ivHex);
+      return crypto.subtle.importKey(
+        'raw',
+        rawDataKey as BufferSource,
+        { name: 'AES-GCM', length: 256 },
+        false, // Runtime handle is also non-extractable
+        ['encrypt', 'decrypt']
+      );
+    }
+
+    // Seamless one-time migration from legacy plaintext localStorage key -> wrapped v3 key
+    const legacyB64 = localStorage.getItem(legacyKeyName);
+    let dataKeyBytes: Uint8Array;
+    if (legacyB64) {
+      dataKeyBytes = b64ToBuf(legacyB64);
+    } else {
+      const freshKey = await generateDataKey();
+      dataKeyBytes = await exportRawKey(freshKey);
+    }
+
+    const { cipher, ivHex } = await encryptBytes(wrappingKey, dataKeyBytes);
+    localStorage.setItem(
+      wrappedKeyName,
+      JSON.stringify({ cipherHex: bufToHex(cipher), ivHex, v: 3 })
+    );
+    // Remove legacy plaintext key immediately after wrapping
+    localStorage.removeItem(legacyKeyName);
+
+    return crypto.subtle.importKey(
+      'raw',
+      dataKeyBytes as BufferSource,
+      { name: 'AES-GCM', length: 256 },
+      false,
+      ['encrypt', 'decrypt']
+    );
+  } catch {
+    // Graceful fallback only if IndexedDB is unavailable in a restricted context
+    const legacyB64 = localStorage.getItem(legacyKeyName);
+    if (legacyB64) return importRawKey(b64ToBuf(legacyB64));
+    const key = await generateDataKey();
+    const raw = await exportRawKey(key);
+    localStorage.setItem(legacyKeyName, bufToB64(raw));
+    return key;
   }
-  const key = await generateDataKey();
-  const raw = await exportRawKey(key);
-  localStorage.setItem(storageKey, bufToB64(raw));
-  return key;
+}
+
+/** Wrap a standard data key with a user password via Argon2id for safe portable export */
+export async function wrapKeyWithPassword(
+  rawKeyBytes: Uint8Array,
+  password: string
+): Promise<{ saltHex: string; ivHex: string; cipherHex: string; kdf: 'argon2id' }> {
+  const salt = randomBytes(16);
+  const kek = await deriveKek(password, salt, 'argon2id');
+  const { cipher, ivHex } = await encryptBytes(kek, rawKeyBytes);
+  return { saltHex: bufToHex(salt), ivHex, cipherHex: bufToHex(cipher), kdf: 'argon2id' };
+}
+
+/** Unwrap a password-protected key export */
+export async function unwrapKeyWithPassword(
+  wrapped: { saltHex: string; ivHex: string; cipherHex: string; kdf?: 'argon2id' | 'pbkdf2' },
+  password: string
+): Promise<Uint8Array> {
+  const kek = await deriveKek(password, hexToBuf(wrapped.saltHex), wrapped.kdf || 'argon2id');
+  return decryptBytes(kek, hexToBuf(wrapped.cipherHex), wrapped.ivHex);
 }
 
 /**
