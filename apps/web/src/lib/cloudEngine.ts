@@ -342,6 +342,7 @@ async function tryRemoteUpload(
 }
 
 export async function encryptAndUploadFile(params: {
+  userId: string;
   id?: string;
   fileName: string;
   mimeType: string;
@@ -360,6 +361,7 @@ export async function encryptAndUploadFile(params: {
   onProgress?: (job: TransferJob) => void;
 }): Promise<FileItem> {
   const {
+    userId,
     folderId,
     inSafe,
     key,
@@ -441,7 +443,7 @@ export async function encryptAndUploadFile(params: {
           replicaRemoteId = await tryRemoteUpload(replicaCloud, `${fileId}_r${idx}.vzenc`, cipher, googleAccessToken);
         }
 
-        await putChunk(fileId, idx, cipher);
+        await putChunk(userId, fileId, idx, cipher);
 
         chunkRefs[idx] = {
           index: idx,
@@ -478,7 +480,7 @@ export async function encryptAndUploadFile(params: {
   }
 
   if (!inSafe && !skipHotCache && bytes.byteLength <= 25 * 1024 * 1024) {
-    await putHotCache(fileId, bytes, mimeType);
+    await putHotCache(userId, fileId, bytes, mimeType);
   }
 
   let encryptedNameHex: string | undefined;
@@ -540,17 +542,18 @@ export async function encryptAndUploadFile(params: {
 }
 
 export async function downloadAndDecryptFile(params: {
+  userId: string;
   item: FileItem;
   key: CryptoKey;
   bypassCache?: boolean;
   googleAccessToken?: string;
   onProgress?: (job: TransferJob) => void;
 }): Promise<{ bytes: Uint8Array; latencyMs: number; speedMBps: number; cacheHit: boolean }> {
-  const { item, key, bypassCache = false, googleAccessToken, onProgress } = params;
+  const { userId, item, key, bypassCache = false, googleAccessToken, onProgress } = params;
   const start = performance.now();
 
   if (!bypassCache && !item.inSafe) {
-    const cached = await getHotCache(item.id);
+    const cached = await getHotCache(userId, item.id);
     if (cached) {
       const latencyMs = Math.max(0.2, Number((performance.now() - start).toFixed(1)));
       const speedMBps = item.sizeBytes / (1024 * 1024) / Math.max(0.0005, latencyMs / 1000);
@@ -595,7 +598,7 @@ export async function downloadAndDecryptFile(params: {
           }
         }
       }
-      if (!cipher) cipher = await getChunk(item.id, chunkRef.index);
+      if (!cipher) cipher = await getChunk(userId, item.id, chunkRef.index);
       if (!cipher) throw new Error(`Missing encrypted chunk #${chunkRef.index}`);
       const plain = await decryptBytes(key, cipher, chunkRef.ivHex);
       plainChunks[chunkRef.index] = plain;
@@ -629,7 +632,7 @@ export async function downloadAndDecryptFile(params: {
   }
 
   if (!item.inSafe && merged.byteLength <= 25 * 1024 * 1024) {
-    await putHotCache(item.id, merged, item.mimeType);
+    await putHotCache(userId, item.id, merged, item.mimeType);
   }
 
   const latencyMs = Math.max(0.5, Number((performance.now() - start).toFixed(1)));
@@ -654,13 +657,14 @@ export async function downloadAndDecryptFile(params: {
   return { bytes: merged, latencyMs, speedMBps, cacheHit: false };
 }
 
-export async function inspectRawCiphertextHex(fileId: string, maxBytes = 128): Promise<string> {
-  const cipher = await getChunk(fileId, 0);
+export async function inspectRawCiphertextHex(userId: string, fileId: string, maxBytes = 128): Promise<string> {
+  const cipher = await getChunk(userId, fileId, 0);
   if (!cipher) return '(no ciphertext chunk found)';
   return bufToHex(cipher.subarray(0, maxBytes));
 }
 
 export async function runLiveSpeedBenchmark(
+  userId: string,
   cloudAccounts: CloudAccount[],
   sizeMB = 4
 ): Promise<BenchmarkResult> {
@@ -681,6 +685,7 @@ export async function runLiveSpeedBenchmark(
 
   const tUp0 = performance.now();
   const benchItem = await encryptAndUploadFile({
+    userId,
     id: `vz_bench_${Date.now()}`,
     fileName: `benchmark_${sizeMB}mb.bin`,
     mimeType: 'application/octet-stream',
@@ -692,9 +697,10 @@ export async function runLiveSpeedBenchmark(
   });
   const parallelUploadMs = Math.max(1, performance.now() - tUp0);
 
-  await deleteHotCache(benchItem.id);
+  await deleteHotCache(userId, benchItem.id);
   const tCold0 = performance.now();
   const cold = await downloadAndDecryptFile({
+    userId,
     item: benchItem,
     key,
     bypassCache: true,
@@ -704,13 +710,14 @@ export async function runLiveSpeedBenchmark(
 
   const tHot0 = performance.now();
   await downloadAndDecryptFile({
+    userId,
     item: benchItem,
     key,
     bypassCache: false,
   });
   const cachedDownloadMs = Math.max(0.1, performance.now() - tHot0);
 
-  await deleteFileChunks(benchItem.id, benchItem.chunkCount);
+  await deleteFileChunks(userId, benchItem.id, benchItem.chunkCount);
 
   return {
     fileSizeBytes,

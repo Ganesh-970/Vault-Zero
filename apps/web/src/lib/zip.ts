@@ -25,6 +25,7 @@ function buildFolderPathMap(folders: FolderItem[]): Map<string, string> {
 }
 
 export async function downloadFilesAsZip(params: {
+  userId: string;
   files: FileItem[];
   folders: FolderItem[];
   zipName: string;
@@ -32,7 +33,7 @@ export async function downloadFilesAsZip(params: {
   safeKey: CryptoKey | null;
   googleAccessToken?: string;
 }): Promise<{ fileCount: number; totalBytes: number; durationMs: number }> {
-  const { files, folders, zipName, standardKey, safeKey, googleAccessToken } = params;
+  const { userId, files, folders, zipName, standardKey, safeKey, googleAccessToken } = params;
   const start = performance.now();
   const pathMap = buildFolderPathMap(folders);
   const entries: Record<string, Uint8Array> = {};
@@ -43,6 +44,7 @@ export async function downloadFilesAsZip(params: {
       const key = f.inSafe ? safeKey : standardKey;
       if (!key) return;
       const res = await downloadAndDecryptFile({
+        userId,
         item: f,
         key,
         googleAccessToken,

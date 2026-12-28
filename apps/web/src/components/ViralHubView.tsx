@@ -17,12 +17,14 @@ import { runLiveSpeedBenchmark } from '../lib/cloudEngine';
 import { formatSpeed, generateViralCardDataUrl } from '../lib/utils';
 
 interface ViralHubViewProps {
+  userId: string;
   cloudAccounts: CloudAccount[];
   fileCount: number;
   userEmail: string;
 }
 
 export const ViralHubView: React.FC<ViralHubViewProps> = ({
+  userId,
   cloudAccounts,
   fileCount,
   userEmail,
@@ -60,7 +62,7 @@ export const ViralHubView: React.FC<ViralHubViewProps> = ({
   const handleBenchmark = async () => {
     setRunning(true);
     try {
-      const res = await runLiveSpeedBenchmark(cloudAccounts, 4);
+      const res = await runLiveSpeedBenchmark(userId, cloudAccounts, 4);
       setBench(res);
     } finally {
       setRunning(false);

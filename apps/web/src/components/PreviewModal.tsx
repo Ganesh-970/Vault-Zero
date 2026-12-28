@@ -17,6 +17,7 @@ import { downloadAndDecryptFile, inspectRawCiphertextHex, PROVIDER_META } from '
 import { formatBytes, formatDate, formatSpeed, triggerBrowserDownload } from '../lib/utils';
 
 interface PreviewModalProps {
+  userId: string;
   file: FileItem | null;
   cryptoKey: CryptoKey | null;
   cloudAccounts: CloudAccount[];
@@ -29,6 +30,7 @@ interface PreviewModalProps {
 }
 
 export const PreviewModal: React.FC<PreviewModalProps> = ({
+  userId,
   file,
   cryptoKey,
   cloudAccounts,
@@ -55,12 +57,13 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
     try {
       const [res, hex] = await Promise.all([
         downloadAndDecryptFile({
+          userId,
           item: file,
           key: cryptoKey,
           bypassCache,
           googleAccessToken,
         }),
-        inspectRawCiphertextHex(file.id, 192),
+        inspectRawCiphertextHex(userId, file.id, 192),
       ]);
       setRawBytes(res.bytes);
       setCipherHex(hex);

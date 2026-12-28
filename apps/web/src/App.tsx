@@ -26,7 +26,7 @@ import {
   pullEncryptedIndexFromGoogleDrive,
   pushEncryptedIndexToGoogleDrive,
 } from './lib/cloudAdapters';
-import { clearSafeFromL1, deleteFileChunks } from './lib/storage';
+import { clearAllL1Cache, clearSafeFromL1, deleteFileChunks } from './lib/storage';
 import { createInitialSeed } from './lib/seed';
 import { downloadFilesAsZip } from './lib/zip';
 import { formatBytes, triggerBrowserDownload } from './lib/utils';
@@ -48,21 +48,13 @@ import { UploadToast } from './components/UploadToast';
 import { NewFolderModal } from './components/Modals';
 import { ShortcutsModal } from './components/ShortcutsModal';
 
-const STORAGE_KEYS = {
+const GLOBAL_KEYS = {
   user: 'vz_user_v1',
-  files: 'vz_files_v1',
-  folders: 'vz_folders_v1',
-  clouds: 'vz_clouds_v1',
-  shares: 'vz_shares_v1',
-  autoSync: 'vz_autosync_v1',
-  syncLog: 'vz_synclog_v1',
-  settings: 'vz_settings_v1',
-  devices: 'vz_devices_v1',
-  safeMeta: 'vz_safe_meta_v1',
   theme: 'vz_theme_v1',
-  seeded: 'vz_seeded_v1',
-  lastIndexSync: 'vz_last_idx_sync_v1',
 };
+
+/** Strictly namespace EVERY user's files, folders, clouds, shares, safe & settings by userId */
+const userStorageKey = (userId: string, name: string) => `vz_u_${userId}_${name}_v2`;
 
 const DEFAULT_AUTO_SYNC: AutoSyncConfig = {
   enabled: false, // STRICTLY OFF BY DEFAULT
@@ -84,6 +76,16 @@ const DEFAULT_SETTINGS: StorageSettings = {
   safeAutoLockMin: 5,
 };
 
+const defaultDevices = (): DeviceSession[] => [
+  {
+    id: 'dev_cur',
+    name: 'Current Browser Session',
+    platform: navigator.platform || 'Web',
+    lastActiveAt: Date.now(),
+    isCurrent: true,
+  },
+];
+
 function loadJson<T>(key: string, fallback: T): T {
   try {
     const raw = localStorage.getItem(key);
@@ -93,9 +95,30 @@ function loadJson<T>(key: string, fallback: T): T {
   }
 }
 
+/** One-time cleanup of legacy un-scoped global v1 keys so zero cross-user leakage can survive */
+function purgeLegacyGlobalVaultKeys() {
+  const legacyKeys = [
+    'vz_files_v1',
+    'vz_folders_v1',
+    'vz_clouds_v1',
+    'vz_shares_v1',
+    'vz_autosync_v1',
+    'vz_synclog_v1',
+    'vz_settings_v1',
+    'vz_devices_v1',
+    'vz_safe_meta_v1',
+    'vz_seeded_v1',
+    'vz_last_idx_sync_v1',
+    'vz_standard_device_key_v1',
+  ];
+  for (const k of legacyKeys) localStorage.removeItem(k);
+}
+
 export function App() {
-  const [dark, setDark] = useState<boolean>(() => loadJson(STORAGE_KEYS.theme, true));
-  const [user, setUser] = useState<UserProfile | null>(() => loadJson(STORAGE_KEYS.user, null));
+  const [dark, setDark] = useState<boolean>(() => loadJson(GLOBAL_KEYS.theme, true));
+  const [user, setUser] = useState<UserProfile | null>(() => loadJson(GLOBAL_KEYS.user, null));
+  const [loadedForUserId, setLoadedForUserId] = useState<string | null>(null);
+
   const [nav, setNav] = useState<NavSection>('drive');
   const [currentFolderId, setCurrentFolderId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
@@ -103,33 +126,18 @@ export function App() {
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
 
   const [standardKey, setStandardKey] = useState<CryptoKey | null>(null);
-  const [safeMeta, setSafeMeta] = useState<SafeMeta | null>(() => loadJson(STORAGE_KEYS.safeMeta, null));
+  const [safeMeta, setSafeMeta] = useState<SafeMeta | null>(null);
   const [safeKey, setSafeKey] = useState<CryptoKey | null>(null);
 
-  const [cloudAccounts, setCloudAccounts] = useState<CloudAccount[]>(() =>
-    loadJson(STORAGE_KEYS.clouds, createDefaultCloudAccounts())
-  );
-  const [folders, setFolders] = useState<FolderItem[]>(() => loadJson(STORAGE_KEYS.folders, []));
-  const [files, setFiles] = useState<FileItem[]>(() => loadJson(STORAGE_KEYS.files, []));
-  const [shares, setShares] = useState<ShareRecord[]>(() => loadJson(STORAGE_KEYS.shares, []));
-  const [autoSync, setAutoSync] = useState<AutoSyncConfig>(() =>
-    loadJson(STORAGE_KEYS.autoSync, DEFAULT_AUTO_SYNC)
-  );
-  const [syncLog, setSyncLog] = useState<AutoSyncLogEntry[]>(() =>
-    loadJson(STORAGE_KEYS.syncLog, [])
-  );
-  const [settings, setSettings] = useState<StorageSettings>(() =>
-    loadJson(STORAGE_KEYS.settings, DEFAULT_SETTINGS)
-  );
-  const [devices, setDevices] = useState<DeviceSession[]>(() =>
-    loadJson(STORAGE_KEYS.devices, [
-      { id: 'dev_cur', name: 'Current Browser Session', platform: navigator.platform || 'Web', lastActiveAt: Date.now(), isCurrent: true },
-      { id: 'dev_mob', name: 'Mobile Companion (Expo)', platform: 'Android / iOS', lastActiveAt: Date.now() - 86400_000 * 2, isCurrent: false },
-    ])
-  );
-  const [lastIndexSyncAt, setLastIndexSyncAt] = useState<number | null>(() =>
-    loadJson(STORAGE_KEYS.lastIndexSync, null)
-  );
+  const [cloudAccounts, setCloudAccounts] = useState<CloudAccount[]>([]);
+  const [folders, setFolders] = useState<FolderItem[]>([]);
+  const [files, setFiles] = useState<FileItem[]>([]);
+  const [shares, setShares] = useState<ShareRecord[]>([]);
+  const [autoSync, setAutoSync] = useState<AutoSyncConfig>(DEFAULT_AUTO_SYNC);
+  const [syncLog, setSyncLog] = useState<AutoSyncLogEntry[]>([]);
+  const [settings, setSettings] = useState<StorageSettings>(DEFAULT_SETTINGS);
+  const [devices, setDevices] = useState<DeviceSession[]>(defaultDevices);
+  const [lastIndexSyncAt, setLastIndexSyncAt] = useState<number | null>(null);
 
   const [jobs, setJobs] = useState<TransferJob[]>([]);
   const [previewFile, setPreviewFile] = useState<FileItem | null>(null);
@@ -141,71 +149,196 @@ export function App() {
 
   const quickUploadRef = useRef<HTMLInputElement>(null);
 
+  // Purge old un-scoped v1 vault keys once
   useEffect(() => {
-    document.documentElement.classList.toggle('dark', dark);
-    localStorage.setItem(STORAGE_KEYS.theme, JSON.stringify(dark));
-  }, [dark]);
-
-  // Open share recipient viewer automatically if URL has ?s=<id>
-  useEffect(() => {
-    const shareId = new URLSearchParams(window.location.search).get('s');
-    if (shareId) {
-      const found = shares.find((s) => s.id === shareId);
-      if (found) setViewingShare(found);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    purgeLegacyGlobalVaultKeys();
   }, []);
 
-  // (Email + 4-digit OTP auth replaces Google Sign-In cleanly)
-
-  // Persist local state
   useEffect(() => {
-    if (user) localStorage.setItem(STORAGE_KEYS.user, JSON.stringify(user));
-    else localStorage.removeItem(STORAGE_KEYS.user);
+    document.documentElement.classList.toggle('dark', dark);
+    localStorage.setItem(GLOBAL_KEYS.theme, JSON.stringify(dark));
+  }, [dark]);
+
+  // Persist active user pointer
+  useEffect(() => {
+    if (user) localStorage.setItem(GLOBAL_KEYS.user, JSON.stringify(user));
+    else localStorage.removeItem(GLOBAL_KEYS.user);
   }, [user]);
-  useEffect(() => { localStorage.setItem(STORAGE_KEYS.files, JSON.stringify(files)); }, [files]);
-  useEffect(() => { localStorage.setItem(STORAGE_KEYS.folders, JSON.stringify(folders)); }, [folders]);
-  useEffect(() => { localStorage.setItem(STORAGE_KEYS.clouds, JSON.stringify(cloudAccounts)); }, [cloudAccounts]);
-  useEffect(() => { localStorage.setItem(STORAGE_KEYS.shares, JSON.stringify(shares)); }, [shares]);
-  useEffect(() => { localStorage.setItem(STORAGE_KEYS.autoSync, JSON.stringify(autoSync)); }, [autoSync]);
-  useEffect(() => { localStorage.setItem(STORAGE_KEYS.syncLog, JSON.stringify(syncLog)); }, [syncLog]);
-  useEffect(() => { localStorage.setItem(STORAGE_KEYS.settings, JSON.stringify(settings)); }, [settings]);
-  useEffect(() => { localStorage.setItem(STORAGE_KEYS.devices, JSON.stringify(devices)); }, [devices]);
-  useEffect(() => { if (safeMeta) localStorage.setItem(STORAGE_KEYS.safeMeta, JSON.stringify(safeMeta)); }, [safeMeta]);
-  useEffect(() => { if (lastIndexSyncAt) localStorage.setItem(STORAGE_KEYS.lastIndexSync, JSON.stringify(lastIndexSyncAt)); }, [lastIndexSyncAt]);
 
-  // Seed vault on first sign-in
+  // Load isolated vault strictly for the currently signed-in user.id
   useEffect(() => {
-    if (!user) return;
+    if (!user) {
+      clearAllL1Cache();
+      setLoadedForUserId(null);
+      setStandardKey(null);
+      setSafeKey(null);
+      setSafeMeta(null);
+      setCloudAccounts([]);
+      setFolders([]);
+      setFiles([]);
+      setShares([]);
+      setAutoSync(DEFAULT_AUTO_SYNC);
+      setSyncLog([]);
+      setSettings(DEFAULT_SETTINGS);
+      setDevices(defaultDevices());
+      setLastIndexSyncAt(null);
+      setJobs([]);
+      setPreviewFile(null);
+      setShareFile(null);
+      setViewingShare(null);
+      setCurrentFolderId(null);
+      setSearchQuery('');
+      setNav('drive');
+      return;
+    }
+
     let cancelled = false;
+    const uid = user.id;
+    clearAllL1Cache();
+    setLoadedForUserId(null);
+    setBooting(true);
+    setSafeKey(null);
+    setPreviewFile(null);
+    setShareFile(null);
+    setViewingShare(null);
+    setCurrentFolderId(null);
+    setSearchQuery('');
+    setNav('drive');
+
     (async () => {
-      setBooting(true);
-      const key = await getOrCreateStandardKey();
+      const key = await getOrCreateStandardKey(uid);
       if (cancelled) return;
+
+      const uClouds = loadJson<CloudAccount[]>(
+        userStorageKey(uid, 'clouds'),
+        createDefaultCloudAccounts(user.email)
+      );
+      const uFolders = loadJson<FolderItem[]>(userStorageKey(uid, 'folders'), []);
+      const uFiles = loadJson<FileItem[]>(userStorageKey(uid, 'files'), []);
+      const uShares = loadJson<ShareRecord[]>(userStorageKey(uid, 'shares'), []);
+      const uAutoSync = loadJson<AutoSyncConfig>(userStorageKey(uid, 'autosync'), DEFAULT_AUTO_SYNC);
+      const uSyncLog = loadJson<AutoSyncLogEntry[]>(userStorageKey(uid, 'synclog'), []);
+      const uSettings = loadJson<StorageSettings>(userStorageKey(uid, 'settings'), DEFAULT_SETTINGS);
+      const uDevices = loadJson<DeviceSession[]>(userStorageKey(uid, 'devices'), defaultDevices());
+      const uSafeMeta = loadJson<SafeMeta | null>(userStorageKey(uid, 'safe_meta'), null);
+      const uLastSync = loadJson<number | null>(userStorageKey(uid, 'last_idx_sync'), null);
+
       setStandardKey(key);
-      if (!localStorage.getItem(STORAGE_KEYS.seeded)) {
+      setCloudAccounts(uClouds);
+      setShares(uShares);
+      setAutoSync(uAutoSync);
+      setSyncLog(uSyncLog);
+      setSettings(uSettings);
+      setDevices(uDevices);
+      setSafeMeta(uSafeMeta);
+      setLastIndexSyncAt(uLastSync);
+
+      const seededFlagKey = userStorageKey(uid, 'seeded');
+      if (!localStorage.getItem(seededFlagKey)) {
         const defaults = createDefaultCloudAccounts(user.email);
         setCloudAccounts(defaults);
-        const seed = await createInitialSeed(key, defaults);
+        const seed = await createInitialSeed(uid, key, defaults);
         if (!cancelled) {
           setFolders(seed.folders);
           setFiles(seed.files);
-          localStorage.setItem(STORAGE_KEYS.seeded, '1');
+          localStorage.setItem(userStorageKey(uid, 'folders'), JSON.stringify(seed.folders));
+          localStorage.setItem(userStorageKey(uid, 'files'), JSON.stringify(seed.files));
+          localStorage.setItem(userStorageKey(uid, 'clouds'), JSON.stringify(defaults));
+          localStorage.setItem(seededFlagKey, '1');
+        }
+      } else {
+        setFolders(uFolders);
+        setFiles(uFiles);
+      }
+
+      if (!cancelled) {
+        setLoadedForUserId(uid);
+        setBooting(false);
+
+        const shareId = new URLSearchParams(window.location.search).get('s');
+        if (shareId) {
+          const found = uShares.find((s) => s.id === shareId);
+          if (found) setViewingShare(found);
         }
       }
-      setBooting(false);
     })();
-    return () => { cancelled = true; };
+
+    return () => {
+      cancelled = true;
+    };
   }, [user]);
+
+  // Persist state strictly ONLY when loadedForUserId matches the active user.id (prevents ANY cross-user overwrite!)
+  useEffect(() => {
+    if (!user || loadedForUserId !== user.id) return;
+    localStorage.setItem(userStorageKey(user.id, 'files'), JSON.stringify(files));
+  }, [files, user, loadedForUserId]);
+  useEffect(() => {
+    if (!user || loadedForUserId !== user.id) return;
+    localStorage.setItem(userStorageKey(user.id, 'folders'), JSON.stringify(folders));
+  }, [folders, user, loadedForUserId]);
+  useEffect(() => {
+    if (!user || loadedForUserId !== user.id) return;
+    localStorage.setItem(userStorageKey(user.id, 'clouds'), JSON.stringify(cloudAccounts));
+  }, [cloudAccounts, user, loadedForUserId]);
+  useEffect(() => {
+    if (!user || loadedForUserId !== user.id) return;
+    localStorage.setItem(userStorageKey(user.id, 'shares'), JSON.stringify(shares));
+  }, [shares, user, loadedForUserId]);
+  useEffect(() => {
+    if (!user || loadedForUserId !== user.id) return;
+    localStorage.setItem(userStorageKey(user.id, 'autosync'), JSON.stringify(autoSync));
+  }, [autoSync, user, loadedForUserId]);
+  useEffect(() => {
+    if (!user || loadedForUserId !== user.id) return;
+    localStorage.setItem(userStorageKey(user.id, 'synclog'), JSON.stringify(syncLog));
+  }, [syncLog, user, loadedForUserId]);
+  useEffect(() => {
+    if (!user || loadedForUserId !== user.id) return;
+    localStorage.setItem(userStorageKey(user.id, 'settings'), JSON.stringify(settings));
+  }, [settings, user, loadedForUserId]);
+  useEffect(() => {
+    if (!user || loadedForUserId !== user.id) return;
+    localStorage.setItem(userStorageKey(user.id, 'devices'), JSON.stringify(devices));
+  }, [devices, user, loadedForUserId]);
+  useEffect(() => {
+    if (!user || loadedForUserId !== user.id) return;
+    if (safeMeta) localStorage.setItem(userStorageKey(user.id, 'safe_meta'), JSON.stringify(safeMeta));
+    else localStorage.removeItem(userStorageKey(user.id, 'safe_meta'));
+  }, [safeMeta, user, loadedForUserId]);
+  useEffect(() => {
+    if (!user || loadedForUserId !== user.id) return;
+    if (lastIndexSyncAt) localStorage.setItem(userStorageKey(user.id, 'last_idx_sync'), JSON.stringify(lastIndexSyncAt));
+  }, [lastIndexSyncAt, user, loadedForUserId]);
 
   const flash = (msg: string, undo?: () => void) => {
     setToast({ msg, undo });
     setTimeout(() => setToast((cur) => (cur?.msg === msg ? null : cur)), undo ? 5000 : 2800);
   };
 
+  const handleSignOut = () => {
+    clearAllL1Cache();
+    setLoadedForUserId(null);
+    setSafeKey(null);
+    setStandardKey(null);
+    setFiles([]);
+    setFolders([]);
+    setShares([]);
+    setSyncLog([]);
+    setSafeMeta(null);
+    setPreviewFile(null);
+    setShareFile(null);
+    setViewingShare(null);
+    setJobs([]);
+    setToast(null);
+    setUser(null);
+  };
+
   const handleLockSafe = () => {
-    const safeIds = files.filter((f) => f.inSafe).map((f) => f.id);
-    clearSafeFromL1(safeIds);
+    if (user) {
+      const safeIds = files.filter((f) => f.inSafe).map((f) => f.id);
+      clearSafeFromL1(user.id, safeIds);
+    }
     setSafeKey(null);
     setPreviewFile((prev) => (prev?.inSafe ? null : prev));
     flash('Locked Safe secured · keys wiped from RAM');
@@ -231,7 +364,7 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [safeKey, settings.safeAutoLockMin]);
 
-  // Global keyboard shortcuts (Ctrl+K, U, N, L, ?)
+  // Global keyboard shortcuts
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement;
@@ -280,8 +413,8 @@ export function App() {
     });
   };
 
-  /** Upload files while preserving nested subfolders via webkitRelativePath! */
   const handleUploadFiles = async (fileList: FileList | File[], forceInSafe = false) => {
+    if (!user) return;
     const inSafe = forceInSafe || nav === 'safe';
     const key = inSafe ? safeKey : standardKey;
     if (!key) {
@@ -327,10 +460,12 @@ export function App() {
     for (const file of list) {
       const rel = (file as File & { webkitRelativePath?: string }).webkitRelativePath || '';
       const parts = rel ? rel.split('/').filter(Boolean) : [];
-      const targetFolderId = parts.length > 1 ? ensureFolderPath(parts.slice(0, -1)) : (nav === 'drive' || nav === 'safe' ? currentFolderId : null);
+      const targetFolderId =
+        parts.length > 1 ? ensureFolderPath(parts.slice(0, -1)) : nav === 'drive' || nav === 'safe' ? currentFolderId : null;
 
       const bytes = new Uint8Array(await file.arrayBuffer());
       const uploaded = await encryptAndUploadFile({
+        userId: user.id,
         fileName: file.name,
         mimeType: file.type || 'application/octet-stream',
         bytes,
@@ -338,7 +473,7 @@ export function App() {
         inSafe,
         key,
         cloudAccounts: cloudAccountsWithUsage,
-        googleAccessToken: user?.googleAccessToken,
+        googleAccessToken: user.googleAccessToken,
         redundancy: settings.redundancyEnabled || inSafe,
         compressPhotos: settings.compressPhotos,
         compressQuality: settings.compressQuality,
@@ -360,14 +495,16 @@ export function App() {
   };
 
   const handleDownload = async (file: FileItem, bypassCache = false) => {
+    if (!user) return;
     const key = file.inSafe ? safeKey : standardKey;
     if (!key) { flash('Unlock Safe to download this file'); return; }
     try {
       const res = await downloadAndDecryptFile({
+        userId: user.id,
         item: file,
         key,
         bypassCache,
-        googleAccessToken: user?.googleAccessToken,
+        googleAccessToken: user.googleAccessToken,
         onProgress: upsertJob,
       });
       triggerBrowserDownload(res.bytes, file.name, file.mimeType);
@@ -382,15 +519,16 @@ export function App() {
   };
 
   const handleDownloadZip = async (targetFiles: FileItem[], zipName: string) => {
-    if (targetFiles.length === 0) return;
+    if (!user || targetFiles.length === 0) return;
     try {
       const res = await downloadFilesAsZip({
+        userId: user.id,
         files: targetFiles,
         folders,
         zipName,
         standardKey,
         safeKey,
-        googleAccessToken: user?.googleAccessToken,
+        googleAccessToken: user.googleAccessToken,
       });
       flash(`Packed ${res.fileCount} files into ${zipName} (${res.durationMs} ms)`);
     } catch {
@@ -435,10 +573,12 @@ export function App() {
   };
 
   const handleMoveToSafe = async (file: FileItem) => {
+    if (!user) return;
     if (!safeMeta?.configured) { setNav('safe'); flash('Set up your Locked Safe first'); return; }
     if (!safeKey || !standardKey) { setNav('safe'); flash('Unlock your Safe first'); return; }
-    const pulled = await downloadAndDecryptFile({ item: file, key: standardKey, googleAccessToken: user?.googleAccessToken });
+    const pulled = await downloadAndDecryptFile({ userId: user.id, item: file, key: standardKey, googleAccessToken: user.googleAccessToken });
     const reEncrypted = await encryptAndUploadFile({
+      userId: user.id,
       fileName: file.name,
       mimeType: file.mimeType,
       bytes: pulled.bytes,
@@ -450,7 +590,7 @@ export function App() {
       redundancy: settings.redundancyEnabled,
       onProgress: upsertJob,
     });
-    await deleteFileChunks(file.id, file.chunkCount);
+    await deleteFileChunks(user.id, file.id, file.chunkCount);
     setFiles((prev) => [reEncrypted, ...prev.filter((f) => f.id !== file.id)]);
     flash(`Moved “${file.name}” into Locked Safe`);
   };
@@ -472,6 +612,7 @@ export function App() {
   };
 
   const handleSimulateAutoSync = async (kind: 'photo' | 'video' | 'document') => {
+    if (!user) return;
     const targetSafe = autoSync.autoEncryptToSafe && safeKey;
     const key = targetSafe ? safeKey : standardKey;
     if (!key) { flash('Unlock Safe or disable Safe routing'); return; }
@@ -523,6 +664,7 @@ export function App() {
     }
 
     const uploaded = await encryptAndUploadFile({
+      userId: user.id,
       fileName,
       mimeType,
       bytes,
@@ -531,7 +673,7 @@ export function App() {
       key,
       cloudAccounts: cloudAccountsWithUsage,
       targetCloud: autoSync.targetCloud,
-      googleAccessToken: user?.googleAccessToken,
+      googleAccessToken: user.googleAccessToken,
       compressPhotos: settings.compressPhotos,
       redundancy: settings.redundancyEnabled,
       onProgress: upsertJob,
@@ -553,7 +695,7 @@ export function App() {
 
   const handlePushIndex = async () => {
     if (!user?.googleAccessToken || !standardKey) {
-      flash('Sign in with live Google OAuth (or use Tools → Export .vzbackup)');
+      flash('Use Tools → Export .vzbackup to sync across devices');
       return;
     }
     try {
@@ -573,7 +715,7 @@ export function App() {
 
   const handlePullIndex = async () => {
     if (!user?.googleAccessToken || !standardKey) {
-      flash('Sign in with live Google OAuth (or use Tools → Restore .vzbackup)');
+      flash('Use Tools → Restore .vzbackup to sync across devices');
       return;
     }
     try {
@@ -630,11 +772,13 @@ export function App() {
     return { viewFiles: normal.filter((f) => (q ? matchSearch(f) : f.folderId === currentFolderId)), viewFolders: folders.filter((fl) => !fl.inSafe), viewTitle: 'All Files', viewSubtitle: `${cloudAccountsWithUsage.filter((c) => c.connected).length} free clouds unified · ₹0/month` };
   }, [nav, files, folders, currentFolderId, searchQuery, cloudAccountsWithUsage]);
 
-  // Public share recipient viewer takes over full page cleanly
+  if (!user) return <AuthScreen onSignIn={setUser} />;
+
   if (viewingShare) {
     const targetFile = files.find((f) => f.id === viewingShare.fileId);
     return (
       <ShareRecipientView
+        userId={user.id}
         share={viewingShare}
         file={targetFile}
         cryptoKey={targetFile?.inSafe ? safeKey : standardKey}
@@ -650,8 +794,6 @@ export function App() {
       />
     );
   }
-
-  if (!user) return <AuthScreen onSignIn={setUser} />;
 
   return (
     <div className="h-screen w-full flex overflow-hidden bg-[var(--bg)] text-[var(--fg)]">
@@ -671,7 +813,7 @@ export function App() {
           active={nav}
           onNavigate={(s) => { setNav(s); setCurrentFolderId(null); setSearchQuery(''); }}
           user={user}
-          onSignOut={() => { setSafeKey(null); setUser(null); }}
+          onSignOut={handleSignOut}
           cloudAccounts={cloudAccountsWithUsage}
           safeUnlocked={Boolean(safeKey)}
           safeConfigured={Boolean(safeMeta?.configured)}
@@ -693,7 +835,7 @@ export function App() {
               active={nav}
               onNavigate={(s) => { setNav(s); setCurrentFolderId(null); setSearchQuery(''); }}
               user={user}
-              onSignOut={() => setUser(null)}
+              onSignOut={handleSignOut}
               cloudAccounts={cloudAccountsWithUsage}
               safeUnlocked={Boolean(safeKey)}
               safeConfigured={Boolean(safeMeta?.configured)}
@@ -735,9 +877,9 @@ export function App() {
         )}
 
         <div className="flex-1 min-h-0 overflow-hidden">
-          {booting ? (
+          {booting || loadedForUserId !== user.id ? (
             <div className="h-full flex items-center justify-center text-[13px] text-[var(--fg-muted)] animate-pulse-soft">
-              Initializing encrypted multi-cloud pool…
+              Opening your private encrypted vault…
             </div>
           ) : nav === 'clouds' ? (
             <CloudsView
@@ -787,7 +929,7 @@ export function App() {
               onPreview={(s) => setViewingShare(s)}
             />
           ) : nav === 'viral' ? (
-            <ViralHubView cloudAccounts={cloudAccountsWithUsage} fileCount={files.filter((f) => !f.trashed).length} userEmail={user.email} />
+            <ViralHubView userId={user.id} cloudAccounts={cloudAccountsWithUsage} fileCount={files.filter((f) => !f.trashed).length} userEmail={user.email} />
           ) : nav === 'safe' && !safeKey ? (
             <LockedSafeGate
               safeMeta={safeMeta}
@@ -820,7 +962,7 @@ export function App() {
               onTrash={handleTrashWithUndo}
               onBulkTrash={handleBulkTrash}
               onRestore={(f) => { setFiles((prev) => prev.map((item) => (item.id === f.id ? { ...item, trashed: false } : item))); flash(`Restored “${f.name}”`); }}
-              onDeletePermanent={async (f) => { await deleteFileChunks(f.id, f.chunkCount); setFiles((prev) => prev.filter((item) => item.id !== f.id)); flash(`Permanently deleted “${f.name}”`); }}
+              onDeletePermanent={async (f) => { await deleteFileChunks(user.id, f.id, f.chunkCount); setFiles((prev) => prev.filter((item) => item.id !== f.id)); flash(`Permanently deleted “${f.name}”`); }}
               onDeleteFolder={(folder) => {
                 setFolders((prev) => prev.filter((fl) => fl.id !== folder.id));
                 setFiles((prev) => prev.map((item) => (item.folderId === folder.id ? { ...item, folderId: folder.parentId } : item)));
@@ -828,7 +970,7 @@ export function App() {
               }}
               onEmptyTrash={async () => {
                 const trashed = files.filter((f) => f.trashed);
-                await Promise.all(trashed.map((f) => deleteFileChunks(f.id, f.chunkCount)));
+                await Promise.all(trashed.map((f) => deleteFileChunks(user.id, f.id, f.chunkCount)));
                 setFiles((prev) => prev.filter((f) => !f.trashed));
                 flash('Trash emptied');
               }}
@@ -838,6 +980,7 @@ export function App() {
       </main>
 
       <PreviewModal
+        userId={user.id}
         file={previewFile}
         cryptoKey={previewFile?.inSafe ? safeKey : standardKey}
         cloudAccounts={cloudAccountsWithUsage}
@@ -879,10 +1022,7 @@ export function App() {
         <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full bg-[var(--accent)] text-[var(--accent-fg)] text-[12.5px] font-medium shadow-[var(--shadow-md)] flex items-center gap-3 animate-fade-in">
           <span>{toast.msg}</span>
           {toast.undo && (
-            <button
-              onClick={() => { toast.undo?.(); setToast(null); }}
-              className="underline font-semibold text-emerald-400"
-            >
+            <button onClick={() => { toast.undo?.(); setToast(null); }} className="underline font-semibold text-emerald-400">
               Undo
             </button>
           )}

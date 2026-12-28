@@ -204,16 +204,15 @@ export async function decryptString(key: CryptoKey, cipherHex: string, ivHex: st
   return new TextDecoder().decode(plain);
 }
 
-const DEVICE_KEY_STORAGE = 'vz_standard_device_key_v1';
-
-export async function getOrCreateStandardKey(): Promise<CryptoKey> {
-  const existing = localStorage.getItem(DEVICE_KEY_STORAGE);
+export async function getOrCreateStandardKey(userId: string): Promise<CryptoKey> {
+  const storageKey = `vz_u_${userId}_standard_key_v2`;
+  const existing = localStorage.getItem(storageKey);
   if (existing) {
     return importRawKey(b64ToBuf(existing));
   }
   const key = await generateDataKey();
   const raw = await exportRawKey(key);
-  localStorage.setItem(DEVICE_KEY_STORAGE, bufToB64(raw));
+  localStorage.setItem(storageKey, bufToB64(raw));
   return key;
 }
 

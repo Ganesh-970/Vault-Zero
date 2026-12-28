@@ -173,6 +173,7 @@ function createSampleWavBytes(): Uint8Array {
 }
 
 export async function createInitialSeed(
+  userId: string,
   key: CryptoKey,
   cloudAccounts: CloudAccount[]
 ): Promise<{ folders: FolderItem[]; files: FileItem[] }> {
@@ -231,7 +232,8 @@ Your minimalist, ₹0-cost encrypted multi-cloud vault.
 
   const files = await Promise.all([
     encryptAndUploadFile({
-      id: 'seed_dusk',
+      userId,
+      id: `${userId}_seed_dusk`,
       fileName: 'Alpine_Dusk_Wallpaper.png',
       mimeType: 'image/png',
       bytes: imgDusk,
@@ -241,7 +243,8 @@ Your minimalist, ₹0-cost encrypted multi-cloud vault.
       cloudAccounts,
     }),
     encryptAndUploadFile({
-      id: 'seed_nordic',
+      userId,
+      id: `${userId}_seed_nordic`,
       fileName: 'Nordic_Ridge_Morning.png',
       mimeType: 'image/png',
       bytes: imgNordic,
@@ -251,7 +254,8 @@ Your minimalist, ₹0-cost encrypted multi-cloud vault.
       cloudAccounts,
     }),
     encryptAndUploadFile({
-      id: 'seed_monolith',
+      userId,
+      id: `${userId}_seed_monolith`,
       fileName: 'VaultZero_Brand_Keynote.png',
       mimeType: 'image/png',
       bytes: imgMonolith,
@@ -261,7 +265,8 @@ Your minimalist, ₹0-cost encrypted multi-cloud vault.
       cloudAccounts,
     }),
     encryptAndUploadFile({
-      id: 'seed_studio',
+      userId,
+      id: `${userId}_seed_studio`,
       fileName: 'Minimal_Studio_Concept.png',
       mimeType: 'image/png',
       bytes: imgStudio,
@@ -271,7 +276,8 @@ Your minimalist, ₹0-cost encrypted multi-cloud vault.
       cloudAccounts,
     }),
     encryptAndUploadFile({
-      id: 'seed_welcome',
+      userId,
+      id: `${userId}_seed_welcome`,
       fileName: 'Welcome_to_VaultZero.md',
       mimeType: 'text/markdown',
       bytes: welcomeMd,
@@ -281,7 +287,8 @@ Your minimalist, ₹0-cost encrypted multi-cloud vault.
       cloudAccounts,
     }),
     encryptAndUploadFile({
-      id: 'seed_budget',
+      userId,
+      id: `${userId}_seed_budget`,
       fileName: 'Free_Cloud_Pool_Breakdown.csv',
       mimeType: 'text/csv',
       bytes: budgetCsv,
@@ -291,7 +298,8 @@ Your minimalist, ₹0-cost encrypted multi-cloud vault.
       cloudAccounts,
     }),
     encryptAndUploadFile({
-      id: 'seed_arch',
+      userId,
+      id: `${userId}_seed_arch`,
       fileName: 'vaultzero-architecture.json',
       mimeType: 'application/json',
       bytes: archJson,
@@ -301,7 +309,8 @@ Your minimalist, ₹0-cost encrypted multi-cloud vault.
       cloudAccounts,
     }),
     encryptAndUploadFile({
-      id: 'seed_audio',
+      userId,
+      id: `${userId}_seed_audio`,
       fileName: 'Ambient_Startup_Chord.wav',
       mimeType: 'audio/wav',
       bytes: wavBytes,

@@ -6,6 +6,7 @@ import { sha256Hex } from '../lib/crypto';
 import { formatBytes, formatSpeed, triggerBrowserDownload } from '../lib/utils';
 
 interface ShareRecipientViewProps {
+  userId: string;
   share: ShareRecord;
   file: FileItem | undefined;
   cryptoKey: CryptoKey | null;
@@ -14,6 +15,7 @@ interface ShareRecipientViewProps {
 }
 
 export const ShareRecipientView: React.FC<ShareRecipientViewProps> = ({
+  userId,
   share,
   file,
   cryptoKey,
@@ -36,7 +38,7 @@ export const ShareRecipientView: React.FC<ShareRecipientViewProps> = ({
     let active = true;
     (async () => {
       try {
-        const res = await downloadAndDecryptFile({ item: file, key: cryptoKey });
+        const res = await downloadAndDecryptFile({ userId, item: file, key: cryptoKey });
         if (!active) return;
         setBytes(res.bytes);
         setMetrics({ speedMBps: res.speedMBps, latencyMs: res.latencyMs });
