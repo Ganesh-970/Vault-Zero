@@ -5,6 +5,15 @@ on:
     tags:
       - 'v*'
   workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to attach assets to (e.g. v1.0.0)'
+        required: false
+        default: 'v1.0.0'
+      only_android:
+        description: 'Run only Android APK job'
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -12,6 +21,7 @@ permissions:
 jobs:
   web-pwa:
     name: Web / PWA Zip
+    if: ${{ !inputs.only_android }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -34,6 +44,7 @@ jobs:
 
   desktop:
     name: Desktop (${{ matrix.label }})
+    if: ${{ !inputs.only_android }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -101,10 +112,15 @@ jobs:
         working-directory: apps/mobile
         run: |
           npm install --legacy-peer-deps
+          npx expo install expo-system-ui
           npx expo prebuild --platform android --non-interactive
+          echo "android.kotlinVersion=1.9.25" >> android/gradle.properties
+          echo "kotlinVersion=1.9.25" >> android/gradle.properties
+          sed -i 's/1\.9\.24/1.9.25/g' android/build.gradle || true
       - name: Build installable Android APK
         working-directory: apps/mobile/android
-        run: ./gradlew assembleRelease --no-daemon || ./gradlew assembleDebug --no-daemon
+        run: |
+          ./gradlew assembleRelease -Pandroid.kotlinVersion=1.9.25 --no-daemon || ./gradlew assembleDebug -Pandroid.kotlinVersion=1.9.25 --no-daemon
       - name: Collect APK
         run: |
           APK=$(find apps/mobile/android/app/build/outputs/apk -name "*.apk" | head -n 1)
@@ -115,6 +131,7 @@ jobs:
           cp "$APK" VaultZero-Android.apk
           ls -lh VaultZero-Android.apk
       - uses: softprops/action-gh-release@v2
-        if: startsWith(github.ref, 'refs/tags/')
+        if: startsWith(github.ref, 'refs/tags/') || inputs.tag != ''
         with:
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || inputs.tag }}
           files: VaultZero-Android.apk
